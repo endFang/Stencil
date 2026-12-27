@@ -4,7 +4,7 @@ Thanks for taking the time to contribute! write0 is a **100% client-side** app (
 
 ## Quick Start
 
-Use Node.js 22.12+ (22.x) or Node.js 24.x.
+Use Node.js 22.13+ (22.x) or Node.js 24.x.
 
 ```bash
 npm install

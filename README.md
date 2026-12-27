@@ -55,6 +55,14 @@ Take your work anywhere. Export your documents with a single click as:
 
 ---
 
+### Protecting your writing
+
+Keep an exported copy of important drafts. Clearing site data removes your local library. If another tab has changed the saved library, write0 pauses the conflicting save. Export each changed draft as Markdown before reloading. Changes across tabs are not merged automatically.
+
+If write0 cannot read your library, it leaves the stored documents untouched. Export any new work before leaving the page and keep the site data intact for recovery.
+
+---
+
 ## 🖼️ Screenshots
 
 <p align="center">
@@ -70,7 +78,7 @@ Take your work anywhere. Export your documents with a single click as:
 write0 is a **100% client-side** app:
 
 - **Vite + React**: Local development with fast HMR and a static production build.
-- **Tailwind CDN**: Styling via the Tailwind runtime (no Tailwind build step).
+- **Tailwind CSS** and the typography plugin generate a static stylesheet during the Vite build.
 - **LocalStorage**: Documents and settings are stored locally in your browser (no accounts, no server storage).
 - **Exports**: HTML/Markdown export downloads a file; “PDF” uses the browser print dialog.
 
@@ -82,7 +90,7 @@ You can test it out [here](https://write.omarbadri.dev/).
 
 ### Local Development (Vite)
 
-Use Node.js 22.12+ (22.x) or Node.js 24.x for development and tests. Install dependencies, then start the dev server:
+Use Node.js 22.13+ (22.x) or Node.js 24.x for development and tests. Install dependencies, then start the dev server:
 
 ```bash
 npm install
@@ -98,7 +106,7 @@ npm run format:check
 npm test
 ```
 
-Regression tests cover document persistence, editor undo/redo and paste tracking, safe exports, and keyboard focus in dialogs.
+Regression tests cover document persistence, stale tabs, malformed storage, mobile preview, editor undo/redo and paste tracking, safe exports, and keyboard focus in dialogs.
 
 ### Production Build
 

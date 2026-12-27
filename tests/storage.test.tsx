@@ -81,3 +81,23 @@ describe('debounced persistence', () => {
     expect(readJson(STORAGE_KEYS.documents, '')).toBe('third');
   });
 });
+
+it('retries a failed save on pagehide but does not repeat a successful write', () => {
+  vi.useFakeTimers();
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+  function Draft() {
+    usePersistentStorage(STORAGE_KEYS.documents, 'draft', () => {});
+    return null;
+  }
+  const view = render(<Draft />);
+  act(() => {
+    vi.advanceTimersByTime(250);
+  });
+  expect(localStorage.getItem(STORAGE_KEYS.documents)).toBeNull();
+  window.dispatchEvent(new Event('pagehide'));
+  expect(readJson(STORAGE_KEYS.documents, '')).toBe('draft');
+  view.unmount();
+  expect(write).toHaveBeenCalledTimes(2);
+});

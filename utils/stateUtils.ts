@@ -51,6 +51,8 @@ export function restoreDocuments(saved: unknown, fallback: Document[]): Document
             if (!range || typeof range !== 'object') return false;
             const { start, end } = range as { start?: number; end?: number };
             return (
+              typeof start === 'number' &&
+              typeof end === 'number' &&
               Number.isInteger(start) &&
               Number.isInteger(end) &&
               start >= 0 &&

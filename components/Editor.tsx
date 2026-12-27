@@ -217,6 +217,10 @@ export const Editor: React.FC<EditorProps> = ({
     selectionEnd: number;
   }>({ visible: false, x: 0, y: 0, selectionStart: 0, selectionEnd: 0 });
 
+  const hideToolbar = useCallback(() => {
+    setToolbarState((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+  }, []);
+
   // Debounced check for style suggestions at cursor
   useEffect(() => {
     if (!styleCheck) {
@@ -271,7 +275,7 @@ export const Editor: React.FC<EditorProps> = ({
     if (textareaRef.current && backdropRef.current) {
       backdropRef.current.scrollTop = textareaRef.current.scrollTop;
     }
-    setToolbarState((prev) => ({ ...prev, visible: false }));
+    hideToolbar();
   };
 
   const syncBackdropScroll = useCallback(() => {
@@ -499,7 +503,7 @@ export const Editor: React.FC<EditorProps> = ({
       onTyping();
       setCursorOffset(newCursor);
       onCursorOffsetChange?.(newCursor);
-      setToolbarState((prev) => ({ ...prev, visible: false }));
+      hideToolbar();
 
       if (effectiveInsertLength > 0) {
         const insertedText = newContent.slice(
@@ -512,14 +516,21 @@ export const Editor: React.FC<EditorProps> = ({
         }
       }
     },
-    [onChange, onTyping, pastedRanges, onPastedRangesChange, onCursorOffsetChange],
+    [onChange, onTyping, pastedRanges, onPastedRangesChange, onCursorOffsetChange, hideToolbar],
   );
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     // Wait for the native input event so ranges use the browser's normalized text.
-    pendingPasteRef.current = e.clipboardData.getData('text/plain')
+    const paste = e.clipboardData.getData('text/plain')
       ? { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }
       : null;
+    pendingPasteRef.current = paste;
+    // Pasting identical text can leave the value unchanged, so React skips onChange.
+    // Clear the marker after the native paste task in that case.
+    if (paste)
+      window.setTimeout(() => {
+        if (pendingPasteRef.current === paste) pendingPasteRef.current = null;
+      }, 0);
   };
 
   const updateSelection = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
@@ -530,7 +541,7 @@ export const Editor: React.FC<EditorProps> = ({
 
     // Hide toolbar if selection is collapsed
     if (selectionStart === selectionEnd) {
-      setToolbarState((prev) => ({ ...prev, visible: false }));
+      hideToolbar();
     }
   };
 
@@ -564,7 +575,7 @@ export const Editor: React.FC<EditorProps> = ({
     });
 
     onPastedRangesChange(newRanges);
-    setToolbarState((prev) => ({ ...prev, visible: false }));
+    hideToolbar();
 
     // Refocus textarea (optional but good UX)
     if (textareaRef.current) {
@@ -595,16 +606,14 @@ export const Editor: React.FC<EditorProps> = ({
       }
     }
 
-    if (toolbarState.visible) {
-      setToolbarState((prev) => ({ ...prev, visible: false }));
-    }
+    hideToolbar();
   };
 
   const handleSelect = updateSelection;
   const handleKeyUp = updateSelection;
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     onTyping();
-    setToolbarState((prev) => ({ ...prev, visible: false }));
+    hideToolbar();
 
     if (e.nativeEvent.isComposing) return;
 
@@ -670,11 +679,9 @@ export const Editor: React.FC<EditorProps> = ({
 
   const currentParagraphRange = useMemo(() => {
     if (!focusMode || !content) return null;
-    const beforeCursor = content.substring(0, cursorOffset);
-    const afterCursor = content.substring(cursorOffset);
-    const start = beforeCursor.lastIndexOf('\n') + 1;
-    const endOffset = afterCursor.indexOf('\n');
-    return { start, end: endOffset === -1 ? content.length : cursorOffset + endOffset };
+    const start = cursorOffset === 0 ? 0 : content.lastIndexOf('\n', cursorOffset - 1) + 1;
+    const end = content.indexOf('\n', cursorOffset);
+    return { start, end: end === -1 ? content.length : end };
   }, [content, cursorOffset, focusMode]);
 
   const renderStyledParagraph = useCallback(
@@ -706,7 +713,7 @@ export const Editor: React.FC<EditorProps> = ({
     [pastedRanges, styleCheck, highlightPastedText],
   );
 
-  const renderBackdrop = useCallback(() => {
+  const backdrop = useMemo(() => {
     const paragraphs = content.split('\n');
     let idx = 0;
 
@@ -784,7 +791,7 @@ export const Editor: React.FC<EditorProps> = ({
         className={`editor-layer pointer-events-none text-gray-800 dark:text-gray-200 ${isSplitMode ? 'split-mode' : ''} ${typewriterMode ? 'typewriter-mode' : ''}`}
         aria-hidden="true"
       >
-        {renderBackdrop()}
+        {backdrop}
       </div>
       <textarea
         ref={textareaRef}

@@ -1,38 +1,27 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { StorageKey, writeJson } from '../utils/storageUtils';
+import { useCallback, useLayoutEffect, useRef } from 'react';
+import { SaveResult, StorageKey, writeJson } from '../utils/storageUtils';
 
-type SaveResult = ReturnType<typeof writeJson>;
-
-/** Debounce writes, but flush the latest state when the page leaves the foreground. */
-export function usePersistentStorage(
+/** Debounce changes and flush only pending or previously failed writes. */
+export function usePersistentStorage<T>(
   key: StorageKey,
-  value: unknown,
+  value: T,
   onResult: (result: SaveResult, key: StorageKey) => void,
+  write: (key: StorageKey, value: T) => SaveResult = writeJson,
 ) {
-  const latestRef = useRef({ value, onResult });
-  const timeoutRef = useRef<number | null>(null);
+  const latest = useRef({ value, onResult, write });
+  const pending = useRef(false);
 
   useLayoutEffect(() => {
-    latestRef.current = { value, onResult };
-  }, [value, onResult]);
+    latest.current = { value, onResult, write };
+  });
 
-  useEffect(() => {
-    const save = () => {
-      const result = writeJson(key, latestRef.current.value);
-      latestRef.current.onResult(result, key);
-    };
-    timeoutRef.current = window.setTimeout(save, 250);
-    return () => {
-      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-    };
-  }, [key, value]);
-
-  useEffect(() => {
-    const flush = () => {
-      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-      const result = writeJson(key, latestRef.current.value);
-      latestRef.current.onResult(result, key);
-    };
+  const flush = useCallback(() => {
+    if (!pending.current) return;
+    const result = latest.current.write(key, latest.current.value);
+    pending.current = !result.ok;
+    latest.current.onResult(result, key);
+  }, [key]);
+  useLayoutEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
     };
@@ -43,5 +32,11 @@ export function usePersistentStorage(
       document.removeEventListener('visibilitychange', handleVisibility);
       flush();
     };
-  }, [key]);
+  }, [flush]);
+
+  useLayoutEffect(() => {
+    pending.current = true;
+    const timer = window.setTimeout(flush, 250);
+    return () => window.clearTimeout(timer);
+  }, [flush, value]);
 }

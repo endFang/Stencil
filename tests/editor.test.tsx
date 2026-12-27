@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Editor } from '../components/Editor';
 import { PastedRange } from '../types';
 import { getPastedSegments, getTextChange, updatePastedRanges } from '../utils/editorUtils';
@@ -66,6 +66,17 @@ describe('paste tracking', () => {
     fireEvent.keyDown(textarea, { key: 'z', ctrlKey: true });
     expect((textarea as HTMLTextAreaElement).value).toBe('a');
     expect(screen.getByTestId('ranges').textContent).toBe('[{"start":0,"end":1}]');
+  });
+
+  it('does not mark later typing as pasted after a no-op paste', () => {
+    vi.useFakeTimers();
+    render(<Harness initial="abc" />);
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    textarea.setSelectionRange(0, 3);
+    fireEvent.paste(textarea, { clipboardData: { getData: () => 'abc' } });
+    vi.advanceTimersByTime(0);
+    fireEvent.change(textarea, { target: { value: 'abcd', selectionStart: 4 } });
+    expect(screen.getByTestId('ranges').textContent).toBe('[]');
   });
 
   it('uses native newline normalization and restores paste metadata on undo/redo', () => {

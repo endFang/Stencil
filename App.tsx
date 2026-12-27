@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Editor } from './components/Editor';
-import { Preview } from './components/Preview';
+import { exportToText } from './utils/downloadUtils';
+import { useDialogFocus } from './hooks/useDialogFocus';
 import { Document, AppSettings, PastedRange } from './types';
 import { INITIAL_DOC_ID, INITIAL_FOLDER_ID, WELCOME_CONTENT } from './constants';
 import {
@@ -19,16 +20,43 @@ import {
 import { Tooltip } from './components/Tooltip';
 import { HelpModal } from './components/HelpModal';
 import { ConfirmModal } from './components/ConfirmModal';
-import { readJson, writeJson, STORAGE_KEYS, StorageKey } from './utils/storageUtils';
-import { restoreDocuments, restoreSettings } from './utils/stateUtils';
+import { openLibrary, readJson, SaveResult, STORAGE_KEYS, StorageKey } from './utils/storageUtils';
+import { restoreSettings } from './utils/stateUtils';
 import { usePersistentStorage } from './hooks/usePersistentStorage';
+
+const Preview = React.lazy(async () => {
+  try {
+    const { Preview } = await import('./components/Preview');
+    return { default: Preview };
+  } catch {
+    return {
+      default: () => (
+        <p role="alert" className="px-8 pt-24">
+          Preview unavailable. Save your writing before reloading.
+        </p>
+      ),
+    };
+  }
+});
+
+const saveErrors = {
+  invalid:
+    'Saved documents could not be read. Autosave is paused to protect them. Export new writing before leaving.',
+  conflict:
+    'Saved documents changed in another tab. Your changes are not saved. Export them before reloading.',
+  quota:
+    'Browser storage is full. Your latest changes are not saved. Export your writing before leaving.',
+  unavailable:
+    'Browser storage is unavailable. Your latest changes are not saved. Export your writing before leaving.',
+};
 
 const App: React.FC = () => {
   const [storageErrors, setStorageErrors] = useState<Partial<Record<StorageKey, string>>>({});
-  const storageError = Object.values(storageErrors).find(Boolean);
+  const storageError =
+    storageErrors[STORAGE_KEYS.documents] ?? Object.values(storageErrors).find(Boolean);
 
   // --- State ---
-  const [documents, setDocuments] = useState<Document[]>(() => {
+  const [library] = useState(() => {
     const fallback: Document[] = [
       {
         id: INITIAL_DOC_ID,
@@ -39,8 +67,9 @@ const App: React.FC = () => {
       },
     ];
 
-    return restoreDocuments(readJson<unknown>(STORAGE_KEYS.documents, fallback), fallback);
+    return openLibrary(fallback);
   });
+  const [documents, setDocuments] = useState(library.documents);
 
   const [activeDocId, setActiveDocId] = useState<string>(() => {
     return readJson<string>(STORAGE_KEYS.activeDocumentId, INITIAL_DOC_ID);
@@ -75,7 +104,7 @@ const App: React.FC = () => {
   );
 
   const focusLine = useMemo(() => {
-    if (!settings.focusMode) return null;
+    if (!settings.focusMode || !settings.showPreview) return null;
     const text = activeDoc?.content ?? '';
     const clamped = Math.max(0, Math.min(cursorOffset, text.length));
     let line = 1;
@@ -83,7 +112,7 @@ const App: React.FC = () => {
       if (text[i] === '\n') line++;
     }
     return line;
-  }, [activeDoc?.content, cursorOffset, settings.focusMode]);
+  }, [activeDoc?.content, cursorOffset, settings.focusMode, settings.showPreview]);
 
   useEffect(() => {
     if (documents.length === 0) return;
@@ -95,36 +124,30 @@ const App: React.FC = () => {
     setCursorOffset(0);
   }, [activeDocId]);
 
-  const wordCount = useMemo(() => {
-    if (!activeDoc) return 0;
-    return activeDoc.content
-      .trim()
-      .split(/\s+/)
-      .filter((w) => w.length > 0).length;
-  }, [activeDoc]);
+  const wordCount = useMemo(
+    () => activeDoc?.content.match(/\S+/g)?.length ?? 0,
+    [activeDoc?.content],
+  );
 
   const readingTime = Math.ceil(wordCount / 200);
 
   // --- Handlers ---
-  const toggleSetting = useCallback((key: keyof AppSettings) => {
+  const toggleSetting = useCallback((key: Exclude<keyof AppSettings, 'theme'>) => {
     setSettings((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
   // --- Effects ---
-  const handleSaveResult = useCallback((result: ReturnType<typeof writeJson>, key: StorageKey) => {
-    const message =
-      result.ok === false
-        ? result.reason === 'quota'
-          ? 'Browser storage is full. Your latest changes are not saved. Export your writing before leaving.'
-          : 'Browser storage is unavailable. Your latest changes are not saved. Export your writing before leaving.'
-        : undefined;
+  const handleSaveResult = useCallback((result: SaveResult, key: StorageKey) => {
+    const message = result.ok
+      ? undefined
+      : saveErrors[result.reason === 'unknown' ? 'unavailable' : result.reason];
     setStorageErrors((previous) => {
       if (previous[key] === message) return previous;
       return { ...previous, [key]: message };
     });
   }, []);
 
-  usePersistentStorage(STORAGE_KEYS.documents, documents, handleSaveResult);
+  usePersistentStorage(STORAGE_KEYS.documents, documents, handleSaveResult, library.save);
   usePersistentStorage(STORAGE_KEYS.activeDocumentId, activeDocId, handleSaveResult);
   usePersistentStorage(STORAGE_KEYS.settings, settings, handleSaveResult);
 
@@ -132,6 +155,13 @@ const App: React.FC = () => {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
   }, [settings.theme]);
 
+  const [mobile, setMobile] = useState(() => window.innerWidth < 768);
+  useEffect(() => {
+    const resize = () => setMobile(window.innerWidth < 768);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  const mobilePreview = mobile && settings.showPreview && !!activeDoc && !showHelp && !deleteDocId;
   // Handle typing detection to fade UI
   useEffect(() => {
     const revealControls = () => {
@@ -157,6 +187,7 @@ const App: React.FC = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         !showHelp &&
+        !mobilePreview &&
         !deleteDocId &&
         !e.isComposing &&
         (e.ctrlKey || e.metaKey) &&
@@ -169,7 +200,7 @@ const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleSetting, showHelp, deleteDocId]);
+  }, [toggleSetting, showHelp, deleteDocId, mobilePreview]);
 
   // Click outside to close export menu
   useEffect(() => {
@@ -214,7 +245,7 @@ const App: React.FC = () => {
           const updates: Partial<Document> = { content, updatedAt: Date.now() };
           if (!doc.hasCustomTitle) {
             updates.title =
-              content.split('\n')[0].replace(/#+\s/, '').substring(0, 40) || 'Untitled';
+              content.split('\n', 1)[0].replace(/#+\s/, '').substring(0, 40) || 'Untitled';
           }
           return { ...doc, ...updates };
         }
@@ -256,7 +287,7 @@ const App: React.FC = () => {
     };
     setDocuments((prev) => [newDoc, ...prev]);
     setActiveDocId(newDoc.id);
-    if (window.innerWidth < 768) {
+    if (mobile) {
       setSettings((s) => ({ ...s, showSidebar: false }));
     }
   };
@@ -278,6 +309,11 @@ const App: React.FC = () => {
   const handleExport = async (type: 'html' | 'md' | 'pdf') => {
     if (!activeDoc) return;
     setShowExportMenu(false);
+    exportButtonRef.current?.focus();
+    if (type === 'md') {
+      exportToText(activeDoc.title, activeDoc.content);
+      return;
+    }
     // Reserve the print window during the click, before loading the export module.
     const printWindow = type === 'pdf' ? window.open('', '_blank', 'width=800,height=600') : null;
     if (type === 'pdf' && !printWindow) {
@@ -286,9 +322,8 @@ const App: React.FC = () => {
     }
     if (printWindow) printWindow.opener = null;
     try {
-      const { exportToHTML, exportToText, exportToPDF } = await import('./utils/exportUtils');
+      const { exportToHTML, exportToPDF } = await import('./utils/exportUtils');
       if (type === 'html') exportToHTML(activeDoc.title, activeDoc.content);
-      if (type === 'md') exportToText(activeDoc.title, activeDoc.content);
       if (type === 'pdf') exportToPDF(activeDoc.title, activeDoc.content, printWindow);
     } catch (error) {
       printWindow?.close();
@@ -296,6 +331,21 @@ const App: React.FC = () => {
       alert('Export could not load. Please try again.');
     }
   };
+
+  const previewRef = useRef<HTMLDivElement>(null);
+  const closePreviewRef = useRef<HTMLButtonElement>(null);
+  useDialogFocus(mobilePreview, previewRef, closePreviewRef, () => toggleSetting('showPreview'));
+  const preview = settings.showPreview && activeDoc && (
+    <React.Suspense
+      fallback={
+        <p role="status" className="px-8 pt-24">
+          Loading preview…
+        </p>
+      }
+    >
+      <Preview content={activeDoc.content} focusMode={settings.focusMode} focusLine={focusLine} />
+    </React.Suspense>
+  );
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -315,7 +365,7 @@ const App: React.FC = () => {
 
       {/* Sidebar - Fades out when typing */}
       <div
-        inert={showHelp || deleteDocId !== null}
+        inert={mobilePreview || showHelp || deleteDocId !== null}
         className={`flex-shrink-0 overflow-hidden transition-all duration-300 ease-in-out ${
           settings.showSidebar ? 'w-0 md:w-72' : 'w-0'
         } ${isTyping ? 'opacity-0 pointer-events-none delay-200' : 'opacity-100 delay-0'}`}
@@ -325,7 +375,7 @@ const App: React.FC = () => {
           activeDocId={activeDocId}
           onSelectDoc={(id) => {
             setActiveDocId(id);
-            if (window.innerWidth < 768) setSettings((s) => ({ ...s, showSidebar: false }));
+            if (mobile) setSettings((s) => ({ ...s, showSidebar: false }));
           }}
           onCreateDoc={handleCreateDoc}
           onDeleteDoc={handleDeleteDoc}
@@ -338,7 +388,7 @@ const App: React.FC = () => {
 
       {/* Main Content */}
       <div
-        inert={showHelp || deleteDocId !== null}
+        inert={mobilePreview || showHelp || deleteDocId !== null}
         className="flex-1 flex flex-col min-w-0 bg-gray-50 dark:bg-[#191919] transition-all duration-300 relative"
       >
         {/* Top Bar - Fades out when typing */}
@@ -351,6 +401,7 @@ const App: React.FC = () => {
               <button
                 onClick={() => toggleSetting('showSidebar')}
                 className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md text-gray-500 dark:text-gray-400"
+                aria-expanded={settings.showSidebar}
                 aria-label="Toggle sidebar"
               >
                 <PanelLeft size={20} />
@@ -517,15 +568,7 @@ const App: React.FC = () => {
                   onCursorOffsetChange={setCursorOffset}
                 />
               </div>
-              {settings.showPreview && (
-                <div className="w-1/2 h-full hidden md:block">
-                  <Preview
-                    content={activeDoc.content}
-                    focusMode={settings.focusMode}
-                    focusLine={focusLine}
-                  />
-                </div>
-              )}
+              {!mobile && preview && <div className="w-1/2 h-full">{preview}</div>}
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-gray-400 dark:text-gray-600">
@@ -536,17 +579,21 @@ const App: React.FC = () => {
       </div>
 
       {/* Mobile Preview Overlay */}
-      {settings.showPreview && activeDoc && (
-        <div className="md:hidden fixed inset-0 z-40 bg-white dark:bg-gray-900 pt-14">
+      {mobilePreview && (
+        <div
+          ref={previewRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preview"
+          className="md:hidden fixed inset-0 z-40 bg-white dark:bg-gray-900 pt-14"
+        >
           <div className="absolute top-0 left-0 right-0 h-14 border-b flex items-center justify-between px-4 bg-white dark:bg-gray-900">
             <span className="font-bold">Preview</span>
-            <button onClick={() => toggleSetting('showPreview')}>Close</button>
+            <button ref={closePreviewRef} onClick={() => toggleSetting('showPreview')}>
+              Close
+            </button>
           </div>
-          <Preview
-            content={activeDoc?.content || ''}
-            focusMode={settings.focusMode}
-            focusLine={focusLine}
-          />
+          {preview}
         </div>
       )}
     </div>
