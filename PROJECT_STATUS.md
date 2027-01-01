@@ -1,6 +1,7 @@
 # 项目概览与当前进展（Project Overview & Status）
 
-> 最后更新：2026-12-31  
+> 最后更新：2027-01-01  
+> 项目名称：**Stencil**（作者 `endFang`，仓库 [endFang/Stencil](https://github.com/endFang/Stencil)）  
 > 来源基础：基于 MIT 开源项目 [omarbdri/write0](https://github.com/omarbdri/write0) 二次开发  
 > 最终目标：打造一款对标 iA Writer / Typora、对中文友好的**独立桌面端极简 Markdown 写作软件**（脱离浏览器运行，直接管理本机 `.md` 文件）。
 
@@ -15,34 +16,36 @@
 - **样式排版**：Tailwind CSS v3 + `@tailwindcss/typography` + Apple 风格半透明材质体系（`backdrop-filter`）、原生系统字体栈与光学字距排版、无障碍偏好适配（`prefers-reduced-motion` / `prefers-reduced-transparency` / `prefers-contrast`）
 - **流体动效内核**：自研零依赖弹簧物理引擎（`utils/springPhysics.ts`），支持可打断弹簧、指针 1:1 直接拖拽、边界橡皮筋阻尼与动量预测
 - **双模式编辑内核**：
-  - **所见即所得模式（默认）**：Tiptap v3（底层 ProseMirror）+ 官方双向 Markdown 扩展 `@tiptap/markdown`，支持标题、加粗/斜体/删除线、列表、任务复选框（`- [ ]`）、引用、代码块、表格。
-  - **Markdown 源码模式**：原生透明 `<textarea>` + 底层同步渲染 `<div>`（保留源码编辑、粘贴高亮、英文风格检查）。
-- **导出能力**：`react-markdown` + `remark-gfm`（用于安全生成 `.html` 和打印导出 PDF）+ `.md` 纯文本导出。
-- **测试工具**：Vitest + `@testing-library/react`（当前共 8 个测试文件、56 项测试全部通过，覆盖真实磁盘工作区服务、弹簧物理工具、UI 交互与回归测试）。
+  - **所见即所得模式（默认）**：Tiptap v3（底层 ProseMirror）+ 官方双向 Markdown 扩展 `@tiptap/markdown`，支持标题、加粗/斜体/删除线、列表、任务复选框（`- [ ]`）、引用、表格、**本地/网络图片预览与拖拽粘贴导入**、**YouTube 视频嵌入**、**LaTeX 行内/块级数学公式（KaTeX）**、**代码块语法高亮（`lowlight` + 语言切换 + 一键复制）**。
+  - **Markdown 源码模式**：原生透明 `<textarea>` + 底层同步渲染 `<div>`（保留源码编辑、粘贴高亮、英文风格检查），与所见即所得模式切换时基于文本锚点保持滚动位置同步。
+- **导出能力**：`react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + `rehype-highlight`（支持公式、语法高亮与本地图片路径解析，安全生成 `.html` 和打印导出 PDF）+ `.md` 纯文本导出。
+- **测试工具**：Vitest + `@testing-library/react`（当前共 10 个测试文件、87 项测试全部通过，覆盖真实磁盘工作区服务、资源路径/YouTube 解析、滚动锚点同步、沉浸模式交互、弹簧物理工具、UI 交互与回归测试）。
 
 ### 核心目录与文件说明
 
-| 路径                                                            | 职责                                                                                                                                          |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `electron/main.ts` & `electron/preload.ts`                      | Electron 主进程窗口管理、上次打开文件夹自动记忆、目录变化监听（`fs.watch`）、安全 IPC 桥接（`window.write0Desktop`）                          |
-| `electron/workspaceService.ts`                                  | 本地文件系统核心服务：路径越界安全校验、递归目录树扫描与排序、读写与外部冲突检测、原生重命名、移入系统回收站                                  |
-| `scripts/dev-electron.mjs` & `scripts/build-electron.mjs`       | 桌面端启动与构建脚本（基于 `esbuild` 编译主进程与预加载脚本、调用 Vite 6 官方 `createServer` 接口联动 Electron 热更新）                       |
-| `.npmrc`                                                        | Electron 二进制内核与 `electron-builder` 国内镜像源（`npmmirror.com`）配置                                                                    |
-| `utils/workspace/*` & `hooks/useWorkspace.ts`                   | 前端工作区抽象接口层、路径/搜索树工具、防抖自动保存、切文件落盘与冲突恢复状态管理                                                             |
-| `components/WorkspaceWelcome.tsx` & `components/FileTree.tsx`   | 首次启动欢迎引导页、递归多级文件夹树（展开/折叠、行内重命名、快捷新建与删除）                                                                 |
-| `App.tsx`                                                       | 应用主容器、工作区集成、顶栏文件路径与保存状态、双模式切换（`Ctrl + /`）、立即保存（`Ctrl + S`）、打开目录（`Ctrl + O`）、无干扰隐藏逻辑      |
-| `components/WysiwygEditor.tsx`                                  | **所见即所得编辑器**（Tiptap v3），含 Markdown 双向同步、中文 IME 组合态保护、焦点模式插件、打字机居中滚动                                    |
-| `components/Editor.tsx`                                         | **Markdown 源码编辑器**，含中文 IME 原子撤销/重做栈、粘贴区间高亮追踪、打字机居中、风格检查                                                   |
-| `components/Sidebar.tsx`                                        | 左侧本地工作区导航栏（当前根目录、切换目录、刷新、在资源管理器中显示、搜索过滤、新建文章/文件夹、多级文件树）                                 |
-| `components/HelpModal.tsx` / `ConfirmModal.tsx` / `Tooltip.tsx` | 帮助说明弹窗、移入回收站确认弹窗、悬浮提示                                                                                                    |
-| `utils/storageUtils.ts` & `hooks/usePersistentStorage.ts`       | 轻量偏好持久化（主题、编辑器模式、专注/打字机开关、已展开文件夹与上次文件路径）                                                               |
-| `utils/stateUtils.ts`                                           | 设置与工作区界面偏好校验及默认配置（默认 `editorMode: 'wysiwyg'`）                                                                            |
-| `utils/editorUtils.ts`                                          | 源码模式文本差异计算与粘贴高亮区间维护                                                                                                        |
-| `utils/springPhysics.ts`                                        | Apple 风格可打断弹簧物理驱动（`dampingRatio` / `response`）、指数衰减动量预测、橡皮筋阻尼与指针速度采样器                                     |
-| `utils/markdownUtils.ts`                                        | 有序/无序嵌套列表 Markdown 缩进规范化                                                                                                         |
-| `utils/exportUtils.ts` & `utils/downloadUtils.ts`               | Markdown / HTML / PDF（打印）导出与安全文件名处理                                                                                             |
-| `styles.css`                                                    | Apple 材质设计令牌（侧边栏/悬浮顶栏/浮层/弹窗毛玻璃、滚动边缘羽化）、即时按压微反馈、光学排版样式、编辑器双层与所见即所得样式、无障碍偏好适配 |
-| `tests/*.test.ts(x)`                                            | 自动化测试套件（含真实临时目录文件服务测试与前端工作区端到端测试）                                                                            |
+| 路径                                                            | 职责                                                                                                                                                                                 |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `electron/main.ts` & `electron/preload.ts`                      | Electron 主进程窗口管理、上次打开文件夹自动记忆、目录变化监听（`fs.watch`）、`stencil-asset://` 本地资源协议、YouTube Referer 修正与安全 IPC 桥接（`window.write0Desktop`）          |
+| `electron/workspaceService.ts`                                  | 本地文件系统核心服务：路径越界安全校验、递归目录树扫描与排序、读写与外部冲突检测、原生重命名、移入系统回收站、文档同级 `assets/` 图片保存与导入                                      |
+| `scripts/dev-electron.mjs` & `scripts/build-electron.mjs`       | 桌面端启动与构建脚本（基于 `esbuild` 编译主进程与预加载脚本、调用 Vite 6 官方 `createServer` 接口联动 Electron 热更新）                                                              |
+| `.npmrc`                                                        | Electron 二进制内核与 `electron-builder` 国内镜像源（`npmmirror.com`）配置                                                                                                           |
+| `utils/workspace/*` & `hooks/useWorkspace.ts`                   | 前端工作区抽象接口层、路径/搜索树工具、防抖自动保存、切文件落盘与冲突恢复状态管理                                                                                                    |
+| `components/WorkspaceWelcome.tsx` & `components/FileTree.tsx`   | 首次启动欢迎引导页、递归多级文件夹树（展开/折叠、行内重命名、快捷新建与删除）                                                                                                        |
+| `App.tsx`                                                       | 应用主容器、工作区集成、顶栏文件路径与保存状态、双模式切换与滚动快照同步（`Ctrl + /`）、立即保存（`Ctrl + S`）、打开目录（`Ctrl + O`）、无干扰隐藏逻辑                               |
+| `components/WysiwygEditor.tsx`                                  | **所见即所得编辑器**（Tiptap v3），含 Markdown 双向同步、图片拖拽/粘贴导入、中文 IME 组合态保护、焦点模式插件、打字机居中滚动与模式切换滚动同步                                      |
+| `components/editor/*`                                           | 富内容编辑器扩展：`WorkspaceImageExtension.tsx`（本地/网络图片）、`YouTubeExtension.tsx`（视频卡片）、`MathExtensions.tsx`（KaTeX 公式）、`CodeBlockExtension.tsx`（代码高亮与复制） |
+| `components/Editor.tsx`                                         | **Markdown 源码编辑器**，含中文 IME 原子撤销/重做栈、粘贴区间高亮追踪、打字机居中、风格检查与模式切换滚动同步                                                                        |
+| `components/Sidebar.tsx`                                        | 左侧本地工作区导航栏（当前根目录、切换目录、刷新、在资源管理器中显示、搜索过滤、新建文章/文件夹、多级文件树）                                                                        |
+| `components/HelpModal.tsx` / `ConfirmModal.tsx` / `Tooltip.tsx` | 帮助说明弹窗、移入回收站确认弹窗、悬浮提示                                                                                                                                           |
+| `utils/storageUtils.ts` & `hooks/usePersistentStorage.ts`       | 轻量偏好持久化（主题、编辑器模式、专注/打字机开关、已展开文件夹与上次文件路径）                                                                                                      |
+| `utils/stateUtils.ts`                                           | 设置与工作区界面偏好校验及默认配置（默认 `editorMode: 'wysiwyg'`）                                                                                                                   |
+| `utils/editorUtils.ts`                                          | 源码模式文本差异计算与粘贴高亮区间维护                                                                                                                                               |
+| `utils/assetUtils.ts` & `utils/scrollSync.ts`                   | 工作区相对图片路径与 `stencil-asset://` 解析、YouTube URL 解析、双模式切换文本锚点滚动同步算法                                                                                       |
+| `utils/springPhysics.ts`                                        | Apple 风格可打断弹簧物理驱动（`dampingRatio` / `response`）、指数衰减动量预测、橡皮筋阻尼与指针速度采样器                                                                            |
+| `utils/markdownUtils.ts`                                        | 有序/无序嵌套列表 Markdown 缩进规范化与 Frontmatter 拆分                                                                                                                             |
+| `utils/exportUtils.ts` & `utils/downloadUtils.ts`               | Markdown / HTML / PDF（打印）导出（含公式、代码高亮与本地图片解析）及安全文件名处理                                                                                                  |
+| `styles.css`                                                    | Apple 材质设计令牌（侧边栏/悬浮顶栏/浮层/弹窗毛玻璃、滚动边缘羽化）、即时按压微反馈、光学排版样式、编辑器双层/所见即所得与富内容样式、无障碍偏好适配                                 |
+| `tests/*.test.ts(x)`                                            | 自动化测试套件（含真实临时目录文件服务测试、资源解析/滚动同步测试与前端工作区端到端测试）                                                                                            |
 
 ---
 
@@ -83,23 +86,26 @@
 - **无障碍系统偏好适配**：在 `styles.css` 与弹簧引擎中完整支持 `prefers-reduced-motion: reduce`、`prefers-reduced-transparency: reduce` 与 `prefers-contrast: more`（浅色/深色均独立生效）。
 - **验证状态**：`npm test`（8 个测试文件、56/56 项通过，含新增 `tests/springPhysics.test.ts`）、`npm run typecheck`、`npm run lint`、`npm run build` 全部零错误通过，且已在桌面端实机验证视觉与交互效果。
 
+### 阶段 5：品牌独立化、Markdown 富内容渲染与双模式滚动同步（已完成）
+
+- **品牌独立化与仓库归属**：解除原 `omarbdri/write0` 远程绑定（保留完整提交历史），正式更名为 **Stencil**（作者 `endFang`），生成全套应用图标并更新 `LICENSE`、`package.json`、`README.md`、`HelpModal` 及界面文案，绑定至独立 GitHub 远程仓库 [endFang/Stencil](https://github.com/endFang/Stencil)。
+- **本地与网络图片渲染及快捷导入**：新增 `components/editor/WorkspaceImageExtension.tsx`、`utils/assetUtils.ts` 及主进程 `stencil-asset://` 安全协议，所见即所得模式下直接渲染本地相对路径与网络图片（支持加载失败降级提示）；支持拖拽或剪贴板粘贴图片，自动保存至当前文档同级 `assets/` 目录并防重名（工作区内已有图片直接计算相对路径引用，不重复复制）。
+- **YouTube 视频嵌入预览**：新增 `components/editor/YouTubeExtension.tsx`，识别独立 YouTube 链接（支持 `watch` / `youtu.be` / `shorts` / `embed` / `live` 与时间戳参数）及图片语法，内嵌可播放卡片并提供修改链接、转为普通链接、浏览器打开与删除操作；Electron 主进程通过 `webRequest` 补全 Referer 保障内嵌播放正常加载。
+- **LaTeX 数学公式渲染**：新增 `components/editor/MathExtensions.tsx`，基于 KaTeX 实现行内公式（`$...$`）与块级公式（`$$...$$`）的双向 Markdown 同步、输入规则触发、实时渲染与点击编辑（块级编辑器自带实时渲染预览）。
+- **代码块语法高亮与增强**：新增 `components/editor/CodeBlockExtension.tsx`，集成 `@tiptap/extension-code-block-lowlight` 与 `lowlight`，支持常见语言语法高亮、顶部语言切换下拉框与一键复制按钮。
+- **导出能力同步增强**：`utils/exportUtils.ts` 接入 `remark-math`、`rehype-katex` 与 `rehype-highlight`，导出 HTML 与打印 PDF 时同步支持公式排版、语法高亮与桌面端本地图片路径解析。
+- **双模式切换滚动位置同步**：新增 `utils/scrollSync.ts`，在所见即所得与 Markdown 源码模式之间切换时捕获视口顶部文本锚点与相对位置，无缝恢复阅读进度，避免长文档切换模式跳回顶部。
+- **一键沉浸写作模式**：新增顶栏入口与 `Ctrl / Cmd + Shift + F` 快捷键，一键联动开启 Focus Mode + Typewriter Mode、收起侧边栏、全屏画布贴边铺满并切换 Electron 窗口全屏（网页环境自动降级至 Web Fullscreen API）；沉浸态隐藏常规顶栏并禁用左缘滑出条，仅在右上角保留克制的低不透明度毛玻璃 `Exit` 胶囊按钮；基于会话派生状态实现，不改写本地持久化的 `settings`，退出或通过系统/F11 外部退出全屏时自动同步恢复原状态。
+- **验证状态**：`npm test`（10 个测试文件、87/87 项通过，含新增 `tests/assetUtils.test.ts`、`tests/scrollSync.test.ts` 与沉浸模式回归测试）、`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run build` 全部通过。
+
 ---
 
 ## 三、下一步路线图
 
-1. **增强 Markdown 富内容渲染能力（待实现）**
-   - **图片渲染**：支持本地相对路径与网络图片（`![](...)`）在所见即所得模式下直接渲染预览，以及便捷拖拽/粘贴插入。
-   - **视频链接渲染**：支持常见视频链接或 `<video>` 嵌入渲染与预览。
-   - **LaTeX 数学公式**：支持行内公式（`$...$`）与块级公式（`$$...$$`）的实时排版渲染（如 KaTeX）。
-   - **代码块增强**：支持语法高亮、语言标签显示与一键复制等代码块渲染能力。
-2. **一键沉浸写作模式（待实现）**
-   - 增加**一键进入沉浸写作**按钮：自动同步开启 **Focus Mode（专注模式）** 与 **Typewriter Mode（打字机居中模式）**，收起侧边栏并自动切换应用进入**全屏模式**。
-   - 界面中保留一枚克制、随时可触达的**退出沉浸模式**按钮（同时恢复之前的全屏与模式状态），确保随时可退出、不被困在全屏中。
-3. **项目独立化（Git 与品牌归属）**
-   - 已解除原 `omarbdri/write0` 远程绑定（保留提交历史），更名为 **Stencil**，生成全套应用图标并更新 `LICENSE`、`package.json`、`HelpModal`、`README.md` 及界面文案（作者 `endFang`）。
-   - 待办：绑定新的 GitHub 远程仓库。
-4. **体验打磨（按需）**
-   - 界面全面中文化（按钮提示、弹窗、菜单）。
+1. **视频渲染扩展（按需）**
+   - 目前已支持 YouTube 链接内嵌；按需扩展通用 `<video>` 本地/直链视频渲染或其他平台视频链接（如 Bilibili）预览。
+2. **体验打磨（按需）**
+   - 界面全面中文化（按钮提示、弹窗、菜单及富内容卡片文案）。
    - 导出 PDF 改用桌面原生打印/PDF 生成能力（`webContents.printToPDF`）。
    - 自定义中文字体选择、字号与行距调节。
 

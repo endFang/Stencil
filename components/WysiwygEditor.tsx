@@ -5,13 +5,22 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
-import Image from '@tiptap/extension-image';
 import { Placeholder } from '@tiptap/extensions';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { TableKit } from '@tiptap/extension-table';
 import { normalizeMarkdownForNestedLists, splitFrontmatter } from '../utils/markdownUtils';
 import { createScrollSpring, ScrollSpringHandle } from '../utils/springPhysics';
+import { isSupportedImageExtension, parseYouTubeUrl } from '../utils/assetUtils';
+import {
+  EditorScrollSnapshot,
+  findBestBlockIndexForAnchor,
+  normalizePlainTextForAnchor,
+} from '../utils/scrollSync';
+import { createWorkspaceImageExtension } from './editor/WorkspaceImageExtension';
+import { YouTubeExtension } from './editor/YouTubeExtension';
+import { BlockMath, InlineMath } from './editor/MathExtensions';
+import { CodeBlockExtension } from './editor/CodeBlockExtension';
 
 interface WysiwygEditorProps {
   content: string;
@@ -19,6 +28,10 @@ interface WysiwygEditorProps {
   onTyping: () => void;
   focusMode: boolean;
   typewriterMode: boolean;
+  activeFilePath?: string | null;
+  onInsertImageAsset?: (file: File) => Promise<string | null>;
+  initialScrollSnapshot?: EditorScrollSnapshot | null;
+  scrollCaptureRef?: React.MutableRefObject<(() => EditorScrollSnapshot | null) | null>;
 }
 
 const focusBlockPluginKey = new PluginKey('focusBlock');
@@ -123,20 +136,27 @@ const Frontmatter = Node.create({
   },
 });
 
-export function createMarkdownExtensions() {
+export interface MarkdownExtensionOptions {
+  getActiveFilePath?: () => string | null;
+}
+
+export function createMarkdownExtensions(options?: MarkdownExtensionOptions) {
   return [
     FrontmatterDocument,
     Frontmatter,
     StarterKit.configure({
       document: false,
+      codeBlock: false,
       link: {
         openOnClick: false,
       },
     }),
+    CodeBlockExtension,
     Markdown,
-    Image.configure({
-      inline: true,
-    }),
+    createWorkspaceImageExtension(options?.getActiveFilePath ?? (() => null)),
+    InlineMath,
+    BlockMath,
+    YouTubeExtension,
     Placeholder.configure({
       placeholder: 'Start writing...',
     }),
@@ -149,12 +169,23 @@ export function createMarkdownExtensions() {
   ];
 }
 
+function extractImageFiles(fileList: FileList | null | undefined): File[] {
+  if (!fileList || fileList.length === 0) return [];
+  return Array.from(fileList).filter(
+    (file) => file.type.startsWith('image/') || isSupportedImageExtension(file.name),
+  );
+}
+
 export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
   content,
   onChange,
   onTyping,
   focusMode,
   typewriterMode,
+  activeFilePath = null,
+  onInsertImageAsset,
+  initialScrollSnapshot = null,
+  scrollCaptureRef,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scrollSpringRef = useRef<ScrollSpringHandle | null>(null);
@@ -162,18 +193,29 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
   const lastEmittedMarkdownRef = useRef(content);
   const hasUserEditedRef = useRef(false);
   const compositionBaselineRef = useRef<string | null>(null);
+  const initialScrollSnapshotRef = useRef<EditorScrollSnapshot | null>(initialScrollSnapshot);
+  const userInteractedScrollRef = useRef(false);
+  const prevTypewriterModeRef = useRef(typewriterMode);
 
   const onChangeRef = useRef(onChange);
   const onTypingRef = useRef(onTyping);
   const typewriterModeRef = useRef(typewriterMode);
+  const activeFilePathRef = useRef<string | null>(activeFilePath);
+  const onInsertImageAssetRef = useRef(onInsertImageAsset);
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
 
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
     onTypingRef.current = onTyping;
     typewriterModeRef.current = typewriterMode;
-  }, [onChange, onTyping, typewriterMode]);
+    activeFilePathRef.current = activeFilePath;
+    onInsertImageAssetRef.current = onInsertImageAsset;
+  }, [onChange, onTyping, typewriterMode, activeFilePath, onInsertImageAsset]);
 
-  const extensions = useMemo(() => createMarkdownExtensions(), []);
+  const extensions = useMemo(
+    () => createMarkdownExtensions({ getActiveFilePath: () => activeFilePathRef.current }),
+    [],
+  );
 
   useEffect(() => {
     const spring = createScrollSpring(() => scrollContainerRef.current, {
@@ -222,7 +264,33 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
 
   // Immediately yield typewriter spring when the user manually scrolls with wheel or touch
   const handleManualScrollInterrupt = useCallback(() => {
+    userInteractedScrollRef.current = true;
     scrollSpringRef.current?.interrupt();
+  }, []);
+
+  const insertImageFiles = useCallback(async (files: File[], dropPos?: number) => {
+    const handler = onInsertImageAssetRef.current;
+    if (!handler || files.length === 0) return;
+
+    let positioned = false;
+    for (const file of files) {
+      try {
+        const relativePath = await handler(file);
+        const currentEditor = editorRef.current;
+        if (!relativePath || !currentEditor || currentEditor.isDestroyed) continue;
+
+        const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '';
+        const chain = currentEditor.chain().focus();
+        if (!positioned && typeof dropPos === 'number') {
+          chain.setTextSelection(dropPos);
+          positioned = true;
+        }
+        chain.setImage({ src: relativePath, alt }).run();
+        onTypingRef.current();
+      } catch (error) {
+        console.error('Failed to insert image asset:', error);
+      }
+    }
   }, []);
 
   const editor = useEditor({
@@ -237,6 +305,57 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
         spellcheck: 'false',
         class:
           'w0-prose prose prose-lg dark:prose-invert prose-headings:font-display prose-p:font-sans prose-a:text-[#0071e3] dark:prose-a:text-[#409cff] max-w-none prose-code:before:content-none prose-code:after:content-none [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none',
+      },
+      handlePaste(view, event) {
+        const imageFiles = extractImageFiles(event.clipboardData?.files);
+        if (imageFiles.length > 0 && onInsertImageAssetRef.current) {
+          event.preventDefault();
+          void insertImageFiles(imageFiles);
+          return true;
+        }
+
+        const plainText = event.clipboardData?.getData('text/plain')?.trim() ?? '';
+        if (plainText && !/[\r\n]/.test(plainText)) {
+          const imageYtMatch = /^!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)$/.exec(plainText);
+          const candidateUrl = imageYtMatch ? imageYtMatch[2] : plainText;
+          const parsed = parseYouTubeUrl(candidateUrl);
+          if (parsed) {
+            const { $from, $to } = view.state.selection;
+            const inEmptyParagraph =
+              $from.sameParent($to) &&
+              $from.parent.type.name === 'paragraph' &&
+              $from.parent.textContent.trim() === '';
+            const currentEditor = editorRef.current;
+            if (inEmptyParagraph && currentEditor && !currentEditor.isDestroyed) {
+              event.preventDefault();
+              currentEditor
+                .chain()
+                .focus()
+                .insertContent({
+                  type: 'youtube',
+                  attrs: {
+                    src: parsed.canonicalUrl,
+                    title: imageYtMatch ? imageYtMatch[1] : '',
+                    syntax: imageYtMatch ? 'image' : 'url',
+                    videoId: parsed.videoId,
+                    startSeconds: parsed.startSeconds ?? null,
+                  },
+                })
+                .run();
+              return true;
+            }
+          }
+        }
+        return false;
+      },
+      handleDrop(view, event, _slice, moved) {
+        if (moved || !onInsertImageAssetRef.current) return false;
+        const imageFiles = extractImageFiles(event.dataTransfer?.files);
+        if (imageFiles.length === 0) return false;
+        event.preventDefault();
+        const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        void insertImageFiles(imageFiles, coords?.pos);
+        return true;
       },
     },
     onUpdate({ editor: currentEditor }) {
@@ -262,6 +381,107 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
       }
     },
   });
+
+  useLayoutEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
+
+  // Expose synchronous scroll snapshot capture before switching to Source mode.
+  useLayoutEffect(() => {
+    if (!scrollCaptureRef) return;
+    scrollCaptureRef.current = () => {
+      const container = scrollContainerRef.current;
+      if (!container) return null;
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      const scrollRatio =
+        maxScroll > 0 ? Math.max(0, Math.min(1, container.scrollTop / maxScroll)) : 0;
+
+      if (container.scrollTop <= 2) {
+        return { scrollRatio: 0 };
+      }
+
+      const dom = editor && !editor.isDestroyed ? editor.view.dom : null;
+      if (!dom) {
+        return { scrollRatio };
+      }
+
+      const containerRect = container.getBoundingClientRect();
+      const blocks = Array.from(dom.children) as HTMLElement[];
+      if (blocks.length === 0) {
+        return { scrollRatio };
+      }
+
+      let anchorText: string | undefined;
+      let anchorRatio: number | undefined;
+      let anchorViewportOffset: number | undefined;
+      const denominator = Math.max(1, blocks.length - 1);
+
+      for (let i = 0; i < blocks.length; i += 1) {
+        const block = blocks[i];
+        const rect = block.getBoundingClientRect();
+        if (rect.height === 0 && rect.width === 0) continue;
+        if (rect.bottom < containerRect.top + 8) continue;
+
+        const text = normalizePlainTextForAnchor(block.textContent ?? '');
+        if (text.length >= 2) {
+          anchorText = text;
+          anchorRatio = i / denominator;
+          anchorViewportOffset = rect.top - containerRect.top;
+          break;
+        }
+      }
+
+      return { scrollRatio, anchorText, anchorRatio, anchorViewportOffset };
+    };
+    return () => {
+      scrollCaptureRef.current = null;
+    };
+  }, [editor, scrollCaptureRef]);
+
+  // Restore scroll position seamlessly when switching from Markdown Source mode.
+  useLayoutEffect(() => {
+    const snapshot = initialScrollSnapshotRef.current;
+    const container = scrollContainerRef.current;
+    if (!snapshot || !container) return;
+
+    const applySnapshot = () => {
+      if (userInteractedScrollRef.current || hasUserEditedRef.current) return;
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      if (snapshot.scrollRatio <= 0 && !snapshot.anchorText) {
+        container.scrollTop = 0;
+        return;
+      }
+
+      const dom = editor && !editor.isDestroyed ? editor.view.dom : null;
+      if (dom && snapshot.anchorText) {
+        const blocks = Array.from(dom.children) as HTMLElement[];
+        const blockTexts = blocks.map((el) => el.textContent ?? '');
+        const matchIndex = findBestBlockIndexForAnchor(
+          blockTexts,
+          snapshot.anchorText,
+          snapshot.anchorRatio ?? snapshot.scrollRatio,
+        );
+        if (matchIndex !== null) {
+          const targetEl = blocks[matchIndex];
+          const containerRect = container.getBoundingClientRect();
+          const targetRect = targetEl.getBoundingClientRect();
+          if (targetRect.height > 0 || targetRect.width > 0) {
+            const desiredOffset = snapshot.anchorViewportOffset ?? 24;
+            const nextScrollTop =
+              container.scrollTop + (targetRect.top - containerRect.top) - desiredOffset;
+            container.scrollTop = Math.max(0, Math.min(nextScrollTop, maxScroll));
+            return;
+          }
+        }
+      }
+
+      container.scrollTop = Math.max(0, Math.min(snapshot.scrollRatio * maxScroll, maxScroll));
+    };
+
+    applySnapshot();
+    const frameId = requestAnimationFrame(applySnapshot);
+    return () => cancelAnimationFrame(frameId);
+  }, [editor]);
 
   // Handle IME composition events cleanly so Chinese typing collapses UI and syncs on commit.
   useEffect(() => {
@@ -299,9 +519,14 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
     };
   }, [editor, centerCaretForEditor]);
 
-  // Center immediately when enabling typewriter mode or resizing the viewport.
+  // Center immediately when enabling typewriter mode (skip initial mount if restoring scroll position).
   useLayoutEffect(() => {
+    const justEnabled = !prevTypewriterModeRef.current && typewriterMode;
+    prevTypewriterModeRef.current = typewriterMode;
     if (!typewriterMode || !editor) return;
+    if (initialScrollSnapshotRef.current && !justEnabled && !hasUserEditedRef.current) {
+      return;
+    }
     centerCaretForEditor(editor);
   }, [typewriterMode, editor, centerCaretForEditor]);
 

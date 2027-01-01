@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -6,19 +6,36 @@ import { pathToFileURL } from 'node:url';
 import {
   createWorkspaceFile,
   createWorkspaceFolder,
+  importWorkspaceImageFile,
   listWorkspaceTree,
   readWorkspaceFile,
   renameWorkspaceEntry,
   resolveSafePath,
+  saveWorkspaceImageAsset,
   trashWorkspaceEntry,
   writeWorkspaceFile,
 } from './workspaceService';
+import { isSupportedImageExtension } from '../utils/assetUtils';
 import type {
   BeforeCloseResult,
   DesktopWorkspaceInfo,
   ExternalChangeEvent,
 } from '../utils/workspace/types';
 import { normalizeRelativePath } from '../utils/workspace/pathUtils';
+
+const ASSET_SCHEME = 'stencil-asset';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: ASSET_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+]);
 
 interface PersistedWorkspaceState {
   lastWorkspacePath?: string;
@@ -166,6 +183,14 @@ function createMainWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => {
     win.show();
+  });
+
+  win.on('enter-full-screen', () => {
+    sendToWindow(win, 'window:fullScreenChanged', true);
+  });
+
+  win.on('leave-full-screen', () => {
+    sendToWindow(win, 'window:fullScreenChanged', false);
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -401,9 +426,104 @@ function registerIpcHandlers(): void {
       shell.showItemInFolder(fullPath);
     }
   });
+
+  ipcMain.handle(
+    'workspace:saveImageAsset',
+    async (_event, activeFilePath: string, data: Uint8Array, filename: string) => {
+      markInternalMutation();
+      return saveWorkspaceImageAsset(requireActiveRoot(), activeFilePath, data, filename);
+    },
+  );
+
+  ipcMain.handle(
+    'workspace:importImageFile',
+    async (_event, activeFilePath: string, sourceFilePath: string) => {
+      markInternalMutation();
+      return importWorkspaceImageFile(requireActiveRoot(), activeFilePath, sourceFilePath);
+    },
+  );
+
+  ipcMain.handle('window:isFullScreen', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+    return Boolean(win && !win.isDestroyed() && win.isFullScreen());
+  });
+
+  ipcMain.handle('window:setFullScreen', (event, flag: boolean) => {
+    const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+    if (!win || win.isDestroyed()) return false;
+    const target = Boolean(flag);
+    if (win.isFullScreen() !== target) {
+      win.setFullScreen(target);
+    }
+    return win.isFullScreen();
+  });
+}
+
+function registerAssetProtocol(): void {
+  protocol.handle(ASSET_SCHEME, async (request) => {
+    if (!activeRootDir) {
+      return new Response('Workspace not open', { status: 404 });
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(request.url);
+    } catch {
+      return new Response('Invalid URL', { status: 400 });
+    }
+    if (parsedUrl.hostname !== 'workspace') {
+      return new Response('Forbidden host', { status: 403 });
+    }
+
+    const decodedSegments = parsedUrl.pathname
+      .split('/')
+      .filter(Boolean)
+      .map((segment) => decodeURIComponent(segment));
+    const relativePath = decodedSegments.join('/');
+    if (!relativePath || !isSupportedImageExtension(decodedSegments[decodedSegments.length - 1])) {
+      return new Response('Forbidden asset', { status: 403 });
+    }
+
+    try {
+      const fullPath = resolveSafePath(activeRootDir, relativePath);
+      const [realRoot, realTarget] = await Promise.all([
+        fsp.realpath(activeRootDir),
+        fsp.realpath(fullPath),
+      ]);
+      const rel = path.relative(realRoot, realTarget);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        return new Response('Forbidden path', { status: 403 });
+      }
+      return net.fetch(pathToFileURL(realTarget).href);
+    } catch {
+      return new Response('Asset not found', { status: 404 });
+    }
+  });
+}
+
+function registerYouTubeRefererFix(): void {
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    {
+      urls: ['https://www.youtube-nocookie.com/*', 'https://www.youtube.com/*'],
+    },
+    (details, callback) => {
+      const headers = { ...details.requestHeaders };
+      const existingReferer = headers.Referer ?? headers.referer;
+      if (
+        !existingReferer ||
+        existingReferer.startsWith('file://') ||
+        existingReferer.startsWith('http://localhost') ||
+        existingReferer.startsWith('http://127.0.0.1')
+      ) {
+        headers.Referer = 'https://www.youtube-nocookie.com/';
+      }
+      callback({ requestHeaders: headers });
+    },
+  );
 }
 
 app.whenReady().then(() => {
+  registerAssetProtocol();
+  registerYouTubeRefererFix();
   registerIpcHandlers();
   mainWindow = createMainWindow();
 

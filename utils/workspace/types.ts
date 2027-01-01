@@ -58,6 +58,8 @@ export interface WorkspaceSession {
   renameEntry(path: string, kind: 'file' | 'directory', newName: string): Promise<string>;
   deleteEntry(path: string, kind: 'file' | 'directory'): Promise<void>;
   revealInFolder?(path: string): Promise<void>;
+  saveImageAsset?(activeFilePath: string, data: Uint8Array, filename: string): Promise<string>;
+  importImageFile?(activeFilePath: string, sourceFilePath: string): Promise<string>;
   onExternalChange?(listener: (event: ExternalChangeEvent) => void): () => void;
 }
 
@@ -92,6 +94,12 @@ export interface Write0DesktopBridge {
   renameEntry(path: string, kind: 'file' | 'directory', newName: string): Promise<string>;
   deleteEntry(path: string, kind: 'file' | 'directory'): Promise<void>;
   revealInFolder(path: string): Promise<void>;
+  saveImageAsset(activeFilePath: string, data: Uint8Array, filename: string): Promise<string>;
+  importImageFile(activeFilePath: string, sourceFilePath: string): Promise<string>;
+  getPathForFile(file: File): string;
+  isFullScreen?(): Promise<boolean>;
+  setFullScreen?(flag: boolean): Promise<boolean>;
+  onFullScreenChange?(listener: (isFullScreen: boolean) => void): () => void;
   onExternalChange(listener: (event: ExternalChangeEvent) => void): () => void;
   onBeforeClose(listener: () => void): () => void;
   sendBeforeCloseResult(result: BeforeCloseResult): void;

@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createWorkspaceFile,
   createWorkspaceFolder,
+  importWorkspaceImageFile,
   listWorkspaceTree,
   readWorkspaceFile,
   renameWorkspaceEntry,
   resolveSafePath,
+  saveWorkspaceImageAsset,
   trashWorkspaceEntry,
   writeWorkspaceFile,
 } from '../electron/workspaceService';
@@ -127,5 +129,57 @@ describe('electron workspaceService (real filesystem)', () => {
     await expect(trashWorkspaceEntry(rootDir, '', trashMock)).rejects.toThrow();
     expect(() => resolveSafePath(rootDir, '../outside.md')).toThrow();
     expect(() => resolveSafePath(rootDir, 'notes/../../escape.md')).toThrow();
+  });
+
+  it('saves pasted images into sibling assets/ with collision-safe names and validates extensions', async () => {
+    await createWorkspaceFolder(rootDir, '', 'journal');
+    await createWorkspaceFile(rootDir, 'journal', 'entry', '# Entry');
+
+    const bytes1 = new Uint8Array([137, 80, 78, 71]);
+    const bytes2 = new Uint8Array([137, 80, 78, 72]);
+
+    const first = await saveWorkspaceImageAsset(rootDir, 'journal/entry.md', bytes1, 'shot.png');
+    const second = await saveWorkspaceImageAsset(rootDir, 'journal/entry.md', bytes2, 'shot.png');
+
+    expect(first).toBe('assets/shot.png');
+    expect(second).toBe('assets/shot-1.png');
+
+    const saved1 = await fs.readFile(path.join(rootDir, 'journal', 'assets', 'shot.png'));
+    const saved2 = await fs.readFile(path.join(rootDir, 'journal', 'assets', 'shot-1.png'));
+    expect(Array.from(saved1)).toEqual([137, 80, 78, 71]);
+    expect(Array.from(saved2)).toEqual([137, 80, 78, 72]);
+
+    await expect(
+      saveWorkspaceImageAsset(rootDir, 'journal/entry.md', bytes1, 'evil.exe'),
+    ).rejects.toThrow();
+    await expect(
+      saveWorkspaceImageAsset(rootDir, '../escape.md', bytes1, 'shot.png'),
+    ).rejects.toThrow();
+  });
+
+  it('references in-workspace images relatively without copying and copies external images into sibling assets/', async () => {
+    await createWorkspaceFolder(rootDir, '', 'notes');
+    await createWorkspaceFolder(rootDir, '', 'shared');
+    await createWorkspaceFile(rootDir, 'notes', 'post', '# Post');
+
+    const inWorkspaceImg = path.join(rootDir, 'shared', 'diagram.png');
+    await fs.writeFile(inWorkspaceImg, Buffer.from([1, 2, 3]));
+
+    const internalRef = await importWorkspaceImageFile(rootDir, 'notes/post.md', inWorkspaceImg);
+    expect(internalRef).toBe('../shared/diagram.png');
+    await expect(fs.access(path.join(rootDir, 'notes', 'assets'))).rejects.toThrow();
+
+    const externalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'write0-ext-'));
+    try {
+      const externalImg = path.join(externalDir, 'cover.webp');
+      await fs.writeFile(externalImg, Buffer.from([9, 8, 7]));
+
+      const externalRef = await importWorkspaceImageFile(rootDir, 'notes/post.md', externalImg);
+      expect(externalRef).toBe('assets/cover.webp');
+      const copied = await fs.readFile(path.join(rootDir, 'notes', 'assets', 'cover.webp'));
+      expect(Array.from(copied)).toEqual([9, 8, 7]);
+    } finally {
+      await fs.rm(externalDir, { recursive: true, force: true });
+    }
   });
 });

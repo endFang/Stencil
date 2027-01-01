@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   BeforeCloseResult,
   DesktopWorkspaceInfo,
@@ -51,6 +51,38 @@ const desktopBridge: Write0DesktopBridge = {
     ipcRenderer.invoke('workspace:deleteEntry', relativePath, kind) as Promise<void>,
   revealInFolder: (relativePath: string) =>
     ipcRenderer.invoke('workspace:revealInFolder', relativePath) as Promise<void>,
+  saveImageAsset: (activeFilePath: string, data: Uint8Array, filename: string) =>
+    ipcRenderer.invoke(
+      'workspace:saveImageAsset',
+      activeFilePath,
+      data,
+      filename,
+    ) as Promise<string>,
+  importImageFile: (activeFilePath: string, sourceFilePath: string) =>
+    ipcRenderer.invoke(
+      'workspace:importImageFile',
+      activeFilePath,
+      sourceFilePath,
+    ) as Promise<string>,
+  getPathForFile: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
+  isFullScreen: () => ipcRenderer.invoke('window:isFullScreen') as Promise<boolean>,
+  setFullScreen: (flag: boolean) =>
+    ipcRenderer.invoke('window:setFullScreen', Boolean(flag)) as Promise<boolean>,
+  onFullScreenChange: (listener: (isFullScreen: boolean) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, isFullScreen: boolean) => {
+      listener(Boolean(isFullScreen));
+    };
+    ipcRenderer.on('window:fullScreenChanged', wrapped);
+    return () => {
+      ipcRenderer.removeListener('window:fullScreenChanged', wrapped);
+    };
+  },
   onExternalChange: (listener: (event: ExternalChangeEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: ExternalChangeEvent) => {
       listener(payload);

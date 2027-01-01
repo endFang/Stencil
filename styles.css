@@ -704,6 +704,543 @@ body {
 }
 
 /* ==========================================================================
+   Rich Markdown Content (Images, YouTube, LaTeX Math, Syntax-Highlighted Code)
+   ========================================================================== */
+
+/* Images */
+.w0-image-wrapper {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  border-radius: 12px;
+  transition: box-shadow 180ms ease;
+}
+
+.w0-image-wrapper.is-selected {
+  box-shadow: 0 0 0 2.5px var(--w0-accent);
+}
+
+.w0-prose .w0-image-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.65em 0;
+  border-radius: 12px;
+  border: 1px solid var(--w0-border);
+}
+
+.w0-image-broken {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  margin: 0.35em 0;
+  border-radius: 10px;
+  border: 1px dashed var(--w0-border-strong);
+  background-color: rgba(0, 0, 0, 0.03);
+  color: var(--w0-ink-secondary);
+  font-size: 0.85rem;
+}
+
+.dark .w0-image-broken {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.w0-image-broken-text {
+  font-weight: 500;
+  color: var(--w0-ink);
+}
+
+.w0-image-broken-src {
+  font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--w0-ink-tertiary);
+}
+
+/* YouTube Embed Card */
+.w0-youtube-card {
+  margin: 1.5em 0;
+  border-radius: 14px;
+  border: 1px solid var(--w0-border);
+  background-color: rgba(0, 0, 0, 0.025);
+  overflow: hidden;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.dark .w0-youtube-card {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.w0-youtube-card.is-selected {
+  border-color: var(--w0-accent);
+  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.22);
+}
+
+.w0-youtube-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--w0-border);
+  font-size: 0.75rem;
+  color: var(--w0-ink-secondary);
+}
+
+.w0-youtube-label {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  margin-right: 0.5rem;
+}
+
+.w0-youtube-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.w0-youtube-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem 0.4rem;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--w0-ink-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.w0-youtube-btn:hover {
+  background-color: rgba(0, 0, 0, 0.06);
+  color: var(--w0-ink);
+}
+
+.dark .w0-youtube-btn:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.w0-youtube-btn-danger:hover {
+  color: #dc2626;
+}
+
+.dark .w0-youtube-btn-danger:hover {
+  color: #f87171;
+}
+
+.w0-youtube-editor {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--w0-border);
+}
+
+.w0-youtube-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--w0-border-strong);
+  background: var(--w0-canvas);
+  color: var(--w0-ink);
+  outline: none;
+}
+
+.w0-youtube-input:focus {
+  border-color: var(--w0-accent);
+}
+
+.w0-youtube-error {
+  padding: 0.3rem 0.75rem 0.45rem;
+  font-size: 0.75rem;
+  color: #dc2626;
+}
+
+.dark .w0-youtube-error {
+  color: #f87171;
+}
+
+.w0-youtube-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background-color: #000;
+}
+
+.w0-youtube-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.w0-youtube-fallback {
+  padding: 1.5rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--w0-ink-secondary);
+}
+
+/* LaTeX Math (KaTeX) */
+.w0-math-inline-wrap {
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.w0-math-inline {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.06em 0.28em;
+  margin: 0 0.06em;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: inherit;
+  line-height: inherit;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.w0-math-inline:hover {
+  background-color: rgba(0, 113, 227, 0.07);
+}
+
+.dark .w0-math-inline:hover {
+  background-color: rgba(10, 132, 255, 0.14);
+}
+
+.w0-math-inline.is-selected {
+  border-color: var(--w0-accent);
+  background-color: rgba(0, 113, 227, 0.08);
+}
+
+.w0-math-inline-editor {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08em 0.35em;
+  border-radius: 7px;
+  border: 1px solid var(--w0-accent);
+  background-color: var(--w0-canvas);
+  font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+}
+
+.w0-math-delim {
+  color: var(--w0-ink-tertiary);
+  user-select: none;
+}
+
+.w0-math-inline-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--w0-ink);
+  font: inherit;
+  padding: 0 0.2em;
+  min-width: 3rem;
+}
+
+.w0-math-block-wrap {
+  margin: 1.4em 0;
+  border-radius: 12px;
+}
+
+.w0-math-block-wrap.is-selected .w0-math-block {
+  border-color: var(--w0-accent);
+  background-color: rgba(0, 113, 227, 0.05);
+}
+
+.w0-math-block {
+  display: block;
+  width: 100%;
+  padding: 0.9rem 1.1rem;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: inherit;
+  text-align: center;
+  cursor: pointer;
+  overflow-x: auto;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.w0-math-block:hover {
+  border-color: var(--w0-border);
+  background-color: rgba(0, 0, 0, 0.02);
+}
+
+.dark .w0-math-block:hover {
+  background-color: rgba(255, 255, 255, 0.035);
+}
+
+.w0-math-placeholder {
+  font-size: 0.875rem;
+  color: var(--w0-ink-tertiary);
+}
+
+.w0-math-block-editor {
+  border-radius: 12px;
+  border: 1px solid var(--w0-accent);
+  background-color: rgba(0, 0, 0, 0.025);
+  overflow: hidden;
+}
+
+.dark .w0-math-block-editor {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.w0-math-block-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--w0-border);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--w0-ink-secondary);
+}
+
+.w0-math-block-hint {
+  font-weight: 400;
+  color: var(--w0-ink-tertiary);
+}
+
+.w0-math-block-textarea {
+  display: block;
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--w0-ink);
+  font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.w0-math-block-preview {
+  padding: 0.65rem 1rem;
+  border-top: 1px solid var(--w0-border);
+  background-color: var(--w0-canvas);
+  overflow-x: auto;
+  text-align: center;
+}
+
+/* Enhanced Code Block with Language Picker & Copy Button */
+.w0-code-block {
+  margin: 1.4em 0;
+  border-radius: 14px;
+  border: 1px solid var(--w0-border);
+  background-color: rgba(0, 0, 0, 0.035);
+  overflow: hidden;
+}
+
+.dark .w0-code-block {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.w0-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.7rem 0.4rem 0.85rem;
+  border-bottom: 1px solid var(--w0-border);
+  background-color: rgba(0, 0, 0, 0.02);
+}
+
+.dark .w0-code-header {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+.w0-code-lang {
+  font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--w0-ink-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 0.18rem 0.35rem;
+  cursor: pointer;
+  outline: none;
+}
+
+.w0-code-lang:hover,
+.w0-code-lang:focus {
+  color: var(--w0-ink);
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark .w0-code-lang:hover,
+.dark .w0-code-lang:focus {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.w0-code-lang option {
+  background-color: var(--w0-canvas);
+  color: var(--w0-ink);
+}
+
+.w0-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.73rem;
+  font-weight: 500;
+  color: var(--w0-ink-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 0.22rem 0.5rem;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.w0-code-copy:hover {
+  background-color: rgba(0, 0, 0, 0.06);
+  color: var(--w0-ink);
+}
+
+.dark .w0-code-copy:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.w0-code-copy.is-copied {
+  color: #16a34a;
+}
+
+.dark .w0-code-copy.is-copied {
+  color: #4ade80;
+}
+
+.w0-prose .w0-code-block pre.w0-code-pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.95rem 1.15rem;
+  overflow-x: auto;
+  font-family:
+    'SF Mono', 'JetBrains Mono', ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.62;
+}
+
+/* Syntax Highlighting (Xcode-inspired Light / Dark Palette) */
+.w0-prose .hljs-comment,
+.w0-prose .hljs-quote {
+  color: #6e7781;
+  font-style: italic;
+}
+
+.w0-prose .hljs-keyword,
+.w0-prose .hljs-selector-tag,
+.w0-prose .hljs-literal,
+.w0-prose .hljs-section,
+.w0-prose .hljs-link {
+  color: #ad3da4;
+}
+
+.w0-prose .hljs-string,
+.w0-prose .hljs-regexp,
+.w0-prose .hljs-addition,
+.w0-prose .hljs-attribute,
+.w0-prose .hljs-meta .hljs-string {
+  color: #c41a16;
+}
+
+.w0-prose .hljs-number,
+.w0-prose .hljs-symbol,
+.w0-prose .hljs-bullet {
+  color: #1c00cf;
+}
+
+.w0-prose .hljs-title,
+.w0-prose .hljs-title.class_,
+.w0-prose .hljs-title.function_,
+.w0-prose .hljs-type,
+.w0-prose .hljs-built_in {
+  color: #3e688a;
+}
+
+.w0-prose .hljs-attr,
+.w0-prose .hljs-variable,
+.w0-prose .hljs-template-variable,
+.w0-prose .hljs-property {
+  color: #643820;
+}
+
+.w0-prose .hljs-deletion {
+  color: #b91c1c;
+}
+
+.dark .w0-prose .hljs-comment,
+.dark .w0-prose .hljs-quote {
+  color: #7f8c98;
+}
+
+.dark .w0-prose .hljs-keyword,
+.dark .w0-prose .hljs-selector-tag,
+.dark .w0-prose .hljs-literal,
+.dark .w0-prose .hljs-section,
+.dark .w0-prose .hljs-link {
+  color: #fc5fa3;
+}
+
+.dark .w0-prose .hljs-string,
+.dark .w0-prose .hljs-regexp,
+.dark .w0-prose .hljs-addition,
+.dark .w0-prose .hljs-attribute,
+.dark .w0-prose .hljs-meta .hljs-string {
+  color: #fc6a5d;
+}
+
+.dark .w0-prose .hljs-number,
+.dark .w0-prose .hljs-symbol,
+.dark .w0-prose .hljs-bullet {
+  color: #d0bf69;
+}
+
+.dark .w0-prose .hljs-title,
+.dark .w0-prose .hljs-title.class_,
+.dark .w0-prose .hljs-title.function_,
+.dark .w0-prose .hljs-type,
+.dark .w0-prose .hljs-built_in {
+  color: #67b7a4;
+}
+
+.dark .w0-prose .hljs-attr,
+.dark .w0-prose .hljs-variable,
+.dark .w0-prose .hljs-template-variable,
+.dark .w0-prose .hljs-property {
+  color: #a167e6;
+}
+
+.dark .w0-prose .hljs-deletion {
+  color: #f87171;
+}
+
+/* ==========================================================================
    Accessibility Overrides (§14 Reduced Motion, Transparency & High Contrast)
    Placed AFTER light & dark definitions so they always win cleanly.
    ========================================================================== */

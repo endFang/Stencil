@@ -54,6 +54,7 @@ export function normalizeMarkdownForNestedLists(markdown: string): string {
   const lines = body.split(/\r?\n/);
 
   let fence: { marker: string; length: number } | null = null;
+  let inMathBlock = false;
   let orderedIndent = 4;
   let lastNonEmptyWasTopLevelOrderedItem = false;
   let nestingBulletBlock = false;
@@ -83,6 +84,18 @@ export function normalizeMarkdownForNestedLists(markdown: string): string {
       fence = { marker: fenceMatch[1][0], length: fenceMatch[1].length };
       nestingBulletBlock = false;
       lastNonEmptyWasTopLevelOrderedItem = false;
+      out.push(line);
+      continue;
+    }
+
+    if (/^ {0,3}\$\$[ \t]*$/.test(line)) {
+      inMathBlock = !inMathBlock;
+      nestingBulletBlock = false;
+      lastNonEmptyWasTopLevelOrderedItem = false;
+      out.push(line);
+      continue;
+    }
+    if (inMathBlock) {
       out.push(line);
       continue;
     }

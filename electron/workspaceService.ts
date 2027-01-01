@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isSupportedImageExtension } from '../utils/assetUtils';
 import {
   ensureDocumentFilename,
   getBaseName,
@@ -276,4 +277,94 @@ export async function trashWorkspaceEntry(
   }
   const fullPath = resolveSafePath(rootDir, cleanPath);
   await trashItem(fullPath);
+}
+
+function sanitizeImageFilename(rawFilename: string): { stem: string; ext: string } {
+  const base = path.basename(rawFilename.trim());
+  const ext = path.extname(base).toLowerCase();
+  if (!ext || !isSupportedImageExtension(`a${ext}`)) {
+    throw new Error('不支持的图片格式');
+  }
+  const rawStem = base.slice(0, base.length - ext.length);
+  const cleanedStem = Array.from(rawStem, (ch) => (ch.charCodeAt(0) < 32 ? '-' : ch))
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/\.+$/g, '')
+    .replace(/^-+|-+$/g, '');
+  const fallbackStamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  return {
+    stem: cleanedStem || `image-${fallbackStamp}`,
+    ext,
+  };
+}
+
+export async function saveWorkspaceImageAsset(
+  rootDir: string,
+  activeFilePath: string,
+  data: Uint8Array,
+  rawFilename: string,
+): Promise<string> {
+  const cleanActive = normalizeRelativePath(activeFilePath);
+  if (!cleanActive) {
+    throw new Error('无效的文档路径');
+  }
+  resolveSafePath(rootDir, cleanActive);
+
+  const { stem, ext } = sanitizeImageFilename(rawFilename);
+  const activeDirRel = getParentPath(cleanActive);
+  const assetsDirRel = joinRelativePath(activeDirRel, 'assets');
+  const assetsDirFull = resolveSafePath(rootDir, assetsDirRel);
+  await fs.mkdir(assetsDirFull, { recursive: true });
+
+  for (let counter = 0; counter < 10000; counter += 1) {
+    const candidateName = counter === 0 ? `${stem}${ext}` : `${stem}-${counter}${ext}`;
+    const candidateRel = joinRelativePath(assetsDirRel, candidateName);
+    const candidateFull = resolveSafePath(rootDir, candidateRel);
+    try {
+      await fs.writeFile(candidateFull, data, { flag: 'wx' });
+      return `assets/${candidateName}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw new Error('无法生成唯一图片文件名');
+}
+
+export async function importWorkspaceImageFile(
+  rootDir: string,
+  activeFilePath: string,
+  sourceFullPath: string,
+): Promise<string> {
+  const cleanActive = normalizeRelativePath(activeFilePath);
+  if (!cleanActive) {
+    throw new Error('无效的文档路径');
+  }
+  const sourcePath = sourceFullPath.trim();
+  if (!sourcePath || !isSupportedImageExtension(path.basename(sourcePath))) {
+    throw new Error('不支持的图片格式');
+  }
+
+  const stat = await fs.stat(sourcePath);
+  if (!stat.isFile()) {
+    throw new Error('所选路径不是有效图片文件');
+  }
+
+  const [realRoot, realSource] = await Promise.all([
+    fs.realpath(path.resolve(rootDir)),
+    fs.realpath(sourcePath),
+  ]);
+  const relFromRoot = path.relative(realRoot, realSource);
+  if (!relFromRoot.startsWith('..') && !path.isAbsolute(relFromRoot)) {
+    const activeFull = resolveSafePath(realRoot, cleanActive);
+    const relFromDoc = path.relative(path.dirname(activeFull), realSource).replace(/\\/g, '/');
+    return relFromDoc;
+  }
+
+  const data = await fs.readFile(realSource);
+  return saveWorkspaceImageAsset(rootDir, cleanActive, data, path.basename(realSource));
 }

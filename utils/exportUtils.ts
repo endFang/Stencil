@@ -3,18 +3,57 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import rehypeHighlight from 'rehype-highlight';
+import { common } from 'lowlight';
 import { normalizeMarkdownForNestedLists, splitFrontmatter } from './markdownUtils';
+import { parseYouTubeUrl, resolveImageRenderSrc } from './assetUtils';
 
-/** Use the same safe Markdown renderer as the preview, including GFM. */
-export function renderMarkdownHTML(content: string): string {
+export interface RenderMarkdownOptions {
+  activeFilePath?: string | null;
+  resolveLocalAssets?: boolean;
+}
+
+/** Use the same safe Markdown renderer as the preview, including GFM, Math, and Syntax Highlighting. */
+export function renderMarkdownHTML(content: string, options: RenderMarkdownOptions = {}): string {
   const parsedFrontmatter = splitFrontmatter(content);
   const frontmatterHtml = parsedFrontmatter
     ? `<pre class="frontmatter">${escapeHtml(parsedFrontmatter.frontmatter)}</pre>`
     : '';
   const body = parsedFrontmatter ? parsedFrontmatter.body : content;
+  const shouldResolveLocal =
+    Boolean(options.resolveLocalAssets && options.activeFilePath) &&
+    typeof window !== 'undefined' &&
+    Boolean(window.write0Desktop);
+
   const bodyHtml = renderToStaticMarkup(
     createElement(ReactMarkdown, {
-      remarkPlugins: [remarkGfm],
+      remarkPlugins: [remarkGfm, remarkMath],
+      rehypePlugins: [
+        [rehypeKatex, { output: 'mathml', throwOnError: false, strict: 'ignore' }],
+        [rehypeHighlight, { languages: common, detect: false, ignoreMissing: true }],
+      ],
+      components: {
+        img: ({ src, alt, ...rest }) => {
+          const yt = typeof src === 'string' ? parseYouTubeUrl(src) : null;
+          if (yt) {
+            return createElement(
+              'a',
+              { href: yt.canonicalUrl, target: '_blank', rel: 'noopener noreferrer' },
+              alt ? `▶ ${alt}` : yt.canonicalUrl,
+            );
+          }
+          return createElement('img', {
+            ...rest,
+            alt,
+            src:
+              shouldResolveLocal && typeof src === 'string'
+                ? resolveImageRenderSrc(src, options.activeFilePath, true)
+                : src,
+          });
+        },
+      },
       children: normalizeMarkdownForNestedLists(body),
     }),
   );
@@ -165,6 +204,27 @@ pre code {
     color: inherit;
 }
 
+/* Syntax highlighting inside dark pre blocks */
+.hljs-comment, .hljs-quote { color: #9ca3af; font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section { color: #f472b6; }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute { color: #fca5a5; }
+.hljs-number, .hljs-symbol, .hljs-bullet { color: #fcd34d; }
+.hljs-title, .hljs-type, .hljs-built_in { color: #6ee7b7; }
+.hljs-attr, .hljs-variable, .hljs-property { color: #c4b5fd; }
+.hljs-deletion { color: #f87171; }
+
+/* LaTeX MathML output */
+.katex-display, math[display="block"] {
+    display: block;
+    margin: 1em auto;
+    text-align: center;
+    page-break-inside: avoid;
+}
+
+math {
+    font-size: 1.05em;
+}
+
 pre.frontmatter {
     background-color: #f9fafb;
     color: #6b7280;
@@ -255,9 +315,13 @@ export const exportToPDF = (
   title: string,
   content: string,
   printWindow: Window | null = window.open('', '_blank', 'width=800,height=600'),
+  activeFilePath?: string | null,
 ) => {
   try {
-    const htmlContent = renderMarkdownHTML(content);
+    const htmlContent = renderMarkdownHTML(content, {
+      activeFilePath,
+      resolveLocalAssets: Boolean(activeFilePath),
+    });
 
     // Build full HTML document with print-optimized styles
     const printHTML = buildPrintHTML(title, htmlContent);

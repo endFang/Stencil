@@ -22,6 +22,10 @@ function createDesktopSession(
     renameEntry: (path, kind, newName) => bridge.renameEntry(path, kind, newName),
     deleteEntry: (path, kind) => bridge.deleteEntry(path, kind),
     revealInFolder: (path) => bridge.revealInFolder(path),
+    saveImageAsset: (activeFilePath, data, filename) =>
+      bridge.saveImageAsset(activeFilePath, data, filename),
+    importImageFile: (activeFilePath, sourceFilePath) =>
+      bridge.importImageFile(activeFilePath, sourceFilePath),
     onExternalChange: (listener: (event: ExternalChangeEvent) => void) =>
       bridge.onExternalChange(listener),
   };

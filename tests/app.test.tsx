@@ -122,6 +122,72 @@ it('defaults to WYSIWYG mode and toggles cleanly with Markdown source mode via b
   expect(screen.getByText('加粗').tagName).toBe('STRONG');
 });
 
+it('preserves scroll position when toggling between WYSIWYG and Markdown source mode', async () => {
+  const longDoc = Array.from(
+    { length: 40 },
+    (_, i) => `## Section ${i + 1}\n\nParagraph ${i + 1}`,
+  ).join('\n\n');
+  const adapter = new MemoryWorkspaceAdapter({
+    rootName: 'Vault',
+    files: { 'long.md': longDoc },
+  });
+
+  const originalScrollHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'scrollHeight',
+  );
+  const originalClientHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'clientHeight',
+  );
+
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get() {
+      return 2000;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get() {
+      return 500;
+    },
+  });
+
+  try {
+    const { container } = render(<App workspaceAdapter={adapter} />);
+    await screen.findByRole('heading', { level: 2, name: 'Section 1' });
+
+    // Scroll halfway down in WYSIWYG (750 / 1500 = 50%)
+    const wysiwygScroll = container.querySelector('.wysiwyg-scroll') as HTMLDivElement;
+    wysiwygScroll.scrollTop = 750;
+
+    // Switch to Markdown source mode: scrollTop should stay at 750 instead of resetting to 0
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Markdown source mode' }));
+    const textarea = screen.getByRole('textbox', { name: 'Editor' }) as HTMLTextAreaElement;
+    expect(textarea.scrollTop).toBe(750);
+
+    // Scroll to 75% in Source mode (1125 / 1500), then switch back to WYSIWYG
+    textarea.scrollTop = 1125;
+    fireEvent.keyDown(window, { key: '/', ctrlKey: true });
+    await screen.findByRole('heading', { level: 2, name: 'Section 1' });
+
+    const wysiwygScrollAfter = container.querySelector('.wysiwyg-scroll') as HTMLDivElement;
+    expect(wysiwygScrollAfter.scrollTop).toBe(1125);
+  } finally {
+    if (originalScrollHeight) {
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight);
+    } else {
+      delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    }
+    if (originalClientHeight) {
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight);
+    } else {
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
+  }
+});
+
 it('does not show word count or reading time in the top toolbar', async () => {
   const adapter = new MemoryWorkspaceAdapter({
     rootName: 'Vault',
@@ -173,4 +239,150 @@ it('collapses the sidebar on typing, keeps it closed after pausing/moving pointe
   // Clicking the sidebar button opens it explicitly
   fireEvent.click(toggleButton);
   expect(toggleButton.getAttribute('aria-expanded')).toBe('true');
+});
+
+it('enters immersive writing mode with focus, typewriter, collapsed sidebar, and fullscreen, then restores prior state without mutating saved settings', async () => {
+  let fullScreen = false;
+  const setFullScreen = vi.fn(async (flag: boolean) => {
+    fullScreen = flag;
+    return fullScreen;
+  });
+  const isFullScreen = vi.fn(async () => fullScreen);
+  const onFullScreenChange = vi.fn(() => () => {});
+
+  const prevDesktop = window.write0Desktop;
+  window.write0Desktop = {
+    ...(prevDesktop ?? {}),
+    isFullScreen,
+    setFullScreen,
+    onFullScreenChange,
+  } as typeof window.write0Desktop;
+
+  try {
+    const adapter = new MemoryWorkspaceAdapter({
+      rootName: 'Vault',
+      files: { 'draft.md': '# Draft\n\nParagraph text.' },
+    });
+    const { container } = render(<App workspaceAdapter={adapter} />);
+    await screen.findByRole('heading', { level: 1, name: 'Draft' });
+
+    expect(container.querySelector('.wysiwyg-focus-mode')).toBeNull();
+    expect(container.querySelector('.wysiwyg-typewriter')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Toggle sidebar' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enter immersive writing mode' }));
+
+    expect(screen.getByRole('button', { name: 'Exit immersive writing mode' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Toggle sidebar' })).toBeNull();
+    expect(container.querySelector('.wysiwyg-focus-mode')).toBeTruthy();
+    expect(container.querySelector('.wysiwyg-typewriter')).toBeTruthy();
+    await waitFor(() => {
+      expect(setFullScreen).toHaveBeenCalledWith(true);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit immersive writing mode' }));
+
+    expect(screen.queryByRole('button', { name: 'Exit immersive writing mode' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Toggle sidebar' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(container.querySelector('.wysiwyg-focus-mode')).toBeNull();
+    expect(container.querySelector('.wysiwyg-typewriter')).toBeNull();
+    await waitFor(() => {
+      expect(setFullScreen).toHaveBeenCalledWith(false);
+    });
+
+    const storedRaw = localStorage.getItem(STORAGE_KEYS.settings);
+    if (storedRaw) {
+      const stored = JSON.parse(storedRaw) as Record<string, unknown>;
+      expect(stored.focusMode).toBe(false);
+      expect(stored.typewriterMode).toBe(false);
+      expect(stored.showSidebar).toBe(true);
+    }
+  } finally {
+    window.write0Desktop = prevDesktop;
+  }
+});
+
+it('toggles immersive mode with Ctrl+Shift+F and preserves pre-existing fullscreen state on exit', async () => {
+  const setFullScreen = vi.fn(async (flag: boolean) => flag);
+  const isFullScreen = vi.fn(async () => true);
+  const onFullScreenChange = vi.fn(() => () => {});
+
+  const prevDesktop = window.write0Desktop;
+  window.write0Desktop = {
+    ...(prevDesktop ?? {}),
+    isFullScreen,
+    setFullScreen,
+    onFullScreenChange,
+  } as typeof window.write0Desktop;
+
+  try {
+    const adapter = new MemoryWorkspaceAdapter({
+      rootName: 'Vault',
+      files: { 'draft.md': '# Draft' },
+    });
+    render(<App workspaceAdapter={adapter} />);
+    await screen.findByRole('heading', { level: 1, name: 'Draft' });
+
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole('button', { name: 'Exit immersive writing mode' })).toBeTruthy();
+    await waitFor(() => {
+      expect(isFullScreen).toHaveBeenCalledTimes(1);
+    });
+    expect(setFullScreen).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByRole('button', { name: 'Exit immersive writing mode' })).toBeNull();
+    expect(setFullScreen).not.toHaveBeenCalled();
+  } finally {
+    window.write0Desktop = prevDesktop;
+  }
+});
+
+it('exits immersive mode automatically when fullscreen is left externally', async () => {
+  let fullScreenListener: ((isFullScreen: boolean) => void) | null = null;
+  const setFullScreen = vi.fn(async (flag: boolean) => flag);
+  const isFullScreen = vi.fn(async () => false);
+  const onFullScreenChange = vi.fn((listener: (isFullScreen: boolean) => void) => {
+    fullScreenListener = listener;
+    return () => {
+      fullScreenListener = null;
+    };
+  });
+
+  const prevDesktop = window.write0Desktop;
+  window.write0Desktop = {
+    ...(prevDesktop ?? {}),
+    isFullScreen,
+    setFullScreen,
+    onFullScreenChange,
+  } as typeof window.write0Desktop;
+
+  try {
+    const adapter = new MemoryWorkspaceAdapter({
+      rootName: 'Vault',
+      files: { 'draft.md': '# Draft' },
+    });
+    render(<App workspaceAdapter={adapter} />);
+    await screen.findByRole('heading', { level: 1, name: 'Draft' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enter immersive writing mode' }));
+    await waitFor(() => {
+      expect(setFullScreen).toHaveBeenCalledWith(true);
+    });
+    expect(fullScreenListener).not.toBeNull();
+
+    act(() => {
+      fullScreenListener?.(false);
+    });
+
+    expect(screen.queryByRole('button', { name: 'Exit immersive writing mode' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy();
+    expect(setFullScreen).toHaveBeenCalledTimes(1);
+  } finally {
+    window.write0Desktop = prevDesktop;
+  }
 });

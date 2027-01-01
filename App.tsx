@@ -21,6 +21,8 @@ import {
   FileCode2,
   Printer,
   FileDown,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { Tooltip } from './components/Tooltip';
 import { HelpModal } from './components/HelpModal';
@@ -31,6 +33,7 @@ import { usePersistentStorage } from './hooks/usePersistentStorage';
 import { useWorkspace } from './hooks/useWorkspace';
 import { defaultWorkspaceAdapter } from './utils/workspace/electronFsAdapter';
 import { WorkspaceAdapter, WorkspaceNode } from './utils/workspace/types';
+import { EditorScrollSnapshot } from './utils/scrollSync';
 import {
   createSpringDriver,
   projectMomentum,
@@ -88,6 +91,15 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
 
   // Distraction free typing state
   const [isTyping, setIsTyping] = useState(false);
+
+  // One-click immersive writing mode (ephemeral session state; never overwrites persisted settings)
+  const [isImmersive, setIsImmersive] = useState(false);
+  const isImmersiveRef = useRef(false);
+  const wasFullscreenBeforeImmersiveRef = useRef(false);
+
+  const effectiveFocusMode = isImmersive || settings.focusMode;
+  const effectiveTypewriterMode = isImmersive || settings.typewriterMode;
+  const effectiveShowSidebar = isImmersive ? false : settings.showSidebar;
 
   // Export menu state
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -150,13 +162,13 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
   }, []);
 
   const getSidebarProgress = useCallback(
-    () => sidebarSpringRef.current?.getValue() ?? (settings.showSidebar ? 1 : 0),
-    [settings.showSidebar],
+    () => sidebarSpringRef.current?.getValue() ?? (effectiveShowSidebar ? 1 : 0),
+    [effectiveShowSidebar],
   );
 
   useEffect(() => {
     const driver = createSpringDriver(
-      settings.showSidebar ? 1 : 0,
+      effectiveShowSidebar ? 1 : 0,
       (val) => applySidebarProgress(val),
       {
         dampingRatio: 0.8,
@@ -176,13 +188,13 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
 
   useEffect(() => {
     if (isDraggingSidebarRef.current) return;
-    sidebarSpringRef.current?.setTarget(settings.showSidebar ? 1 : 0);
-  }, [settings.showSidebar]);
+    sidebarSpringRef.current?.setTarget(effectiveShowSidebar ? 1 : 0);
+  }, [effectiveShowSidebar]);
 
   useLayoutEffect(() => {
-    const currentVal = sidebarSpringRef.current?.getValue() ?? (settings.showSidebar ? 1 : 0);
+    const currentVal = sidebarSpringRef.current?.getValue() ?? (effectiveShowSidebar ? 1 : 0);
     applySidebarProgress(currentVal);
-  }, [workspace.session, mobile, settings.showSidebar, applySidebarProgress]);
+  }, [workspace.session, mobile, effectiveShowSidebar, applySidebarProgress]);
 
   const handleSidebarDragProgress = useCallback((progress: number) => {
     isDraggingSidebarRef.current = true;
@@ -200,7 +212,7 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
   }, []);
 
   const handleEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (settings.showSidebar) return;
+    if (effectiveShowSidebar || isImmersiveRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const tracker = new VelocityTracker(100);
     tracker.addSample(e.clientX);
@@ -241,12 +253,27 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
     setSettings((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
+  const editorScrollCaptureRef = useRef<(() => EditorScrollSnapshot | null) | null>(null);
+  const pendingScrollSnapshotRef = useRef<{
+    path: string;
+    snapshot: EditorScrollSnapshot;
+  } | null>(null);
+
   const toggleEditorMode = useCallback(() => {
+    const activePath = workspace.activeFile?.path;
+    const snapshot = activePath ? editorScrollCaptureRef.current?.() : null;
+    pendingScrollSnapshotRef.current =
+      activePath && snapshot ? { path: activePath, snapshot } : null;
     setSettings((prev) => ({
       ...prev,
       editorMode: prev.editorMode === 'wysiwyg' ? 'source' : 'wysiwyg',
     }));
-  }, []);
+  }, [workspace.activeFile?.path]);
+
+  // Clear one-shot mode-switch scroll snapshot after the new editor has mounted and consumed it.
+  useEffect(() => {
+    pendingScrollSnapshotRef.current = null;
+  }, [settings.editorMode, workspace.activeFile?.path, workspace.activeFile?.reloadVersion]);
 
   const handleSettingsSaveResult = useCallback((result: SaveResult, _key: StorageKey) => {
     setSettingsError(
@@ -294,20 +321,100 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
     };
   }, []);
 
-  // Keyboard shortcuts: Ctrl/Cmd + / (mode), Ctrl/Cmd + S (save), Ctrl/Cmd + O (open folder)
+  const exitImmersive = useCallback((restoreWindowFullscreen = true) => {
+    if (!isImmersiveRef.current) return;
+    isImmersiveRef.current = false;
+    setIsImmersive(false);
+    const shouldExitFullscreen =
+      restoreWindowFullscreen && !wasFullscreenBeforeImmersiveRef.current;
+    wasFullscreenBeforeImmersiveRef.current = false;
+    if (!shouldExitFullscreen) return;
+
+    const desktop = window.write0Desktop;
+    if (desktop?.setFullScreen) {
+      void desktop.setFullScreen(false).catch(() => {});
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const enterImmersive = useCallback(async () => {
+    if (isImmersiveRef.current || !workspace.session || !workspace.activeFile) return;
+    setShowExportMenu(false);
+    isImmersiveRef.current = true;
+    setIsImmersive(true);
+
+    const desktop = window.write0Desktop;
+    if (desktop?.setFullScreen) {
+      const alreadyFull = (await desktop.isFullScreen?.().catch(() => false)) ?? false;
+      wasFullscreenBeforeImmersiveRef.current = alreadyFull;
+      if (!alreadyFull && isImmersiveRef.current) {
+        await desktop.setFullScreen(true).catch(() => {});
+      }
+      return;
+    }
+
+    const alreadyFull = Boolean(document.fullscreenElement);
+    wasFullscreenBeforeImmersiveRef.current = alreadyFull;
+    if (!alreadyFull && document.documentElement.requestFullscreen && isImmersiveRef.current) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }, [workspace.session, workspace.activeFile]);
+
+  // Keep immersive mode synchronized if the user exits fullscreen via OS / F11.
+  useEffect(() => {
+    const desktop = window.write0Desktop;
+    if (desktop?.onFullScreenChange) {
+      return desktop.onFullScreenChange((isFullScreen) => {
+        if (!isFullScreen && isImmersiveRef.current) {
+          exitImmersive(false);
+        }
+      });
+    }
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement && isImmersiveRef.current) {
+        exitImmersive(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [exitImmersive]);
+
+  // Exit immersive mode automatically if there is no longer an active document.
+  useEffect(() => {
+    if (isImmersive && (!workspace.session || !workspace.activeFile)) {
+      exitImmersive(true);
+    }
+  }, [isImmersive, workspace.session, workspace.activeFile, exitImmersive]);
+
+  // Keyboard shortcuts: Ctrl/Cmd + / (mode), Ctrl/Cmd + S (save), Ctrl/Cmd + O (open folder), Ctrl/Cmd + Shift + F (immersive)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (showHelp || deleteTarget || e.isComposing || e.altKey) return;
       if (!(e.ctrlKey || e.metaKey)) return;
 
       const lowerKey = e.key.toLowerCase();
-      if (e.key === '/' && workspace.session) {
+      if (
+        e.shiftKey &&
+        lowerKey === 'f' &&
+        workspace.session &&
+        (workspace.activeFile || isImmersiveRef.current)
+      ) {
+        e.preventDefault();
+        if (isImmersiveRef.current) {
+          exitImmersive(true);
+        } else {
+          void enterImmersive();
+        }
+      } else if (e.key === '/' && workspace.session) {
         e.preventDefault();
         toggleEditorMode();
       } else if (lowerKey === 's' && workspace.session && workspace.activeFile) {
         e.preventDefault();
         void workspace.flushSave();
-      } else if (lowerKey === 'o' && workspace.isSupported) {
+      } else if (lowerKey === 'o' && workspace.isSupported && !isImmersiveRef.current) {
         e.preventDefault();
         void workspace.openDirectory();
       }
@@ -315,7 +422,7 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleEditorMode, showHelp, deleteTarget, workspace]);
+  }, [toggleEditorMode, showHelp, deleteTarget, workspace, enterImmersive, exitImmersive]);
 
   // Click outside to close export menu
   useEffect(() => {
@@ -343,7 +450,9 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
 
   const handleTyping = useCallback(() => {
     setIsTyping(true);
-    setSettings((prev) => (prev.showSidebar ? { ...prev, showSidebar: false } : prev));
+    if (!isImmersiveRef.current) {
+      setSettings((prev) => (prev.showSidebar ? { ...prev, showSidebar: false } : prev));
+    }
   }, []);
 
   const handleConfirmDelete = async () => {
@@ -370,13 +479,44 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
     try {
       const { exportToHTML, exportToPDF } = await import('./utils/exportUtils');
       if (type === 'html') exportToHTML(activeFile.title, activeFile.content);
-      if (type === 'pdf') exportToPDF(activeFile.title, activeFile.content, printWindow);
+      if (type === 'pdf') {
+        exportToPDF(activeFile.title, activeFile.content, printWindow, activeFile.path);
+      }
     } catch (error) {
       printWindow?.close();
       console.error('Failed to load export tools:', error);
       alert('Export could not load. Please try again.');
     }
   };
+
+  const handleInsertImageAsset = useCallback(
+    async (file: File): Promise<string | null> => {
+      const session = workspace.session;
+      const currentFile = workspace.activeFile;
+      if (!session || !currentFile) return null;
+
+      const localPath = window.write0Desktop?.getPathForFile(file);
+      if (localPath && session.importImageFile) {
+        return session.importImageFile(currentFile.path, localPath);
+      }
+
+      if (!session.saveImageAsset) return null;
+      const mimeExtMap: Record<string, string> = {
+        'image/png': '.png',
+        'image/jpeg': '.jpg',
+        'image/gif': '.gif',
+        'image/webp': '.webp',
+        'image/svg+xml': '.svg',
+        'image/avif': '.avif',
+        'image/bmp': '.bmp',
+      };
+      const ext = mimeExtMap[file.type] ?? '.png';
+      const filename = file.name && /\.[a-z0-9]+$/i.test(file.name) ? file.name : `image${ext}`;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      return session.saveImageAsset(currentFile.path, bytes, filename);
+    },
+    [workspace.session, workspace.activeFile],
+  );
 
   if (!workspace.session) {
     return (
@@ -399,6 +539,10 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
   }
 
   const activeFile = workspace.activeFile;
+  const restoredScrollSnapshot =
+    activeFile && pendingScrollSnapshotRef.current?.path === activeFile.path
+      ? pendingScrollSnapshotRef.current.snapshot
+      : null;
   const statusInfo = SAVE_STATUS_META[workspace.saveStatus];
   const hasModalOpen = showHelp || deleteTarget !== null;
 
@@ -439,7 +583,7 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
         }`}
       >
         {/* Left-Edge Gesture Strip: Drag from screen edge to pull sidebar open with 1:1 tracking */}
-        {!settings.showSidebar && (
+        {!effectiveShowSidebar && !isImmersive && (
           <div
             aria-hidden="true"
             onPointerDown={handleEdgePointerDown}
@@ -459,9 +603,9 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
             onClick={() => setSettings((s) => ({ ...s, showSidebar: false }))}
             className="fixed inset-0 z-30 bg-black/25 dark:bg-black/50 backdrop-blur-[3px]"
             style={{
-              opacity: settings.showSidebar ? 1 : 0,
-              visibility: settings.showSidebar ? 'visible' : 'hidden',
-              pointerEvents: settings.showSidebar ? 'auto' : 'none',
+              opacity: effectiveShowSidebar ? 1 : 0,
+              visibility: effectiveShowSidebar ? 'visible' : 'hidden',
+              pointerEvents: effectiveShowSidebar ? 'auto' : 'none',
             }}
           />
         )}
@@ -471,7 +615,7 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
           ref={sidebarSlotRef}
           className="flex-shrink-0 overflow-visible h-full relative z-20"
           style={{
-            width: `${mobile || !settings.showSidebar ? 0 : SIDEBAR_WIDTH + SIDEBAR_GAP}px`,
+            width: `${mobile || !effectiveShowSidebar ? 0 : SIDEBAR_WIDTH + SIDEBAR_GAP}px`,
           }}
         >
           <Sidebar
@@ -486,7 +630,7 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
             expandedFolders={workspace.expandedFolders}
             pendingRenamePath={workspace.pendingRenamePath}
             isRefreshing={workspace.isRefreshing}
-            isOpen={settings.showSidebar}
+            isOpen={effectiveShowSidebar}
             onClose={() => setSettings((s) => ({ ...s, showSidebar: false }))}
             onDragProgress={handleSidebarDragProgress}
             onDragRelease={handleSidebarDragRelease}
@@ -514,254 +658,304 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
           />
         </div>
 
-        {/* Main Writing Paper Sheet — Floats cleanly over the ambient desktop shell */}
-        <div className="flex-1 flex flex-col min-w-0 md:m-2.5 md:rounded-[18px] bg-[var(--w0-canvas)] md:ring-1 md:ring-black/[0.06] dark:md:ring-white/[0.08] md:shadow-[0_10px_36px_-14px_rgba(15,23,42,0.12)] dark:md:shadow-[0_14px_42px_-12px_rgba(0,0,0,0.55)] overflow-hidden relative">
-          {/* Floating Translucent Glass Islands — Hover over scrolling document content */}
-          <header
-            className={`pointer-events-none absolute inset-x-0 top-3 px-3 sm:px-4 flex items-center justify-between gap-2 z-20 transition-[opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              isTyping
-                ? 'opacity-0 -translate-y-2.5 scale-[0.985] duration-500 delay-150 motion-reduce:translate-y-0 motion-reduce:scale-100'
-                : 'opacity-100 translate-y-0 scale-100 duration-[250ms] delay-0'
-            }`}
-            onFocusCapture={() => setIsTyping(false)}
-          >
-            {/* Left Floating Glass Island: Sidebar Toggle & Document Wayfinding */}
-            <div
-              className={`apple-toolbar-island rounded-[14px] px-1.5 py-1 flex items-center gap-2 min-w-0 max-w-[55%] ${
-                isTyping ? 'pointer-events-none' : 'pointer-events-auto'
-              }`}
-            >
-              <Tooltip content="Toggle Sidebar" position="right">
+        {/* Main Writing Paper Sheet — Floats cleanly over the ambient desktop shell (full-bleed in immersive mode) */}
+        <div
+          className={`flex-1 flex flex-col min-w-0 bg-[var(--w0-canvas)] overflow-hidden relative ${
+            isImmersive
+              ? ''
+              : 'md:m-2.5 md:rounded-[18px] md:ring-1 md:ring-black/[0.06] dark:md:ring-white/[0.08] md:shadow-[0_10px_36px_-14px_rgba(15,23,42,0.12)] dark:md:shadow-[0_14px_42px_-12px_rgba(0,0,0,0.55)]'
+          }`}
+        >
+          {/* Restrained Exit Pill for Immersive Writing Mode */}
+          {isImmersive && (
+            <div className="absolute top-3.5 right-4 z-30">
+              <Tooltip content="Exit Immersive Mode (Ctrl+Shift+F)" position="left">
                 <button
-                  onClick={() => toggleSetting('showSidebar')}
-                  className={`${toolbarBtnBase} flex-shrink-0 ${
-                    settings.showSidebar
-                      ? 'bg-black/[0.07] dark:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7]'
-                      : ''
+                  type="button"
+                  onClick={() => exitImmersive(true)}
+                  className={`apple-toolbar-island apple-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] transition-opacity duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/40 dark:focus-visible:ring-[#0a84ff]/50 ${
+                    isTyping
+                      ? 'opacity-20 hover:opacity-100 focus-visible:opacity-100'
+                      : 'opacity-70 hover:opacity-100 focus-visible:opacity-100'
                   }`}
-                  aria-expanded={settings.showSidebar}
-                  aria-label="Toggle sidebar"
+                  aria-label="Exit immersive writing mode"
                 >
-                  <PanelLeft size={17} strokeWidth={1.85} />
+                  <Minimize2 size={13.5} strokeWidth={1.9} />
+                  <span>Exit</span>
                 </button>
               </Tooltip>
-
-              {activeFile && (
-                <div className="flex items-center gap-2 min-w-0 pr-1.5">
-                  <span
-                    className="text-[13px] font-medium tracking-[-0.01em] text-[#1d1d1f]/90 dark:text-[#f5f5f7]/90 truncate"
-                    title={activeFile.path}
-                  >
-                    {activeFile.path}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 flex-shrink-0 px-2 py-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08]">
-                    <span
-                      aria-hidden="true"
-                      className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotClassName}`}
-                    />
-                    <span className={`text-[11px] apple-micro-label ${statusInfo.textClassName}`}>
-                      {statusInfo.text}
-                    </span>
-                  </span>
-                </div>
-              )}
             </div>
+          )}
 
-            {/* Right Floating Glass Island: Grouped Writing & View Controls */}
-            <div
-              className={`apple-toolbar-island rounded-[14px] px-1.5 py-1 flex items-center gap-1.5 flex-shrink-0 ${
-                isTyping ? 'pointer-events-none' : 'pointer-events-auto'
+          {/* Floating Translucent Glass Islands — Hover over scrolling document content */}
+          {!isImmersive && (
+            <header
+              className={`pointer-events-none absolute inset-x-0 top-3 px-3 sm:px-4 flex items-center justify-between gap-2 z-20 transition-[opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isTyping
+                  ? 'opacity-0 -translate-y-2.5 scale-[0.985] duration-500 delay-150 motion-reduce:translate-y-0 motion-reduce:scale-100'
+                  : 'opacity-100 translate-y-0 scale-100 duration-[250ms] delay-0'
               }`}
+              onFocusCapture={() => setIsTyping(false)}
             >
-              {/* Writing Modes Cluster */}
-              <div className="flex items-center gap-0.5 p-0.5 rounded-[10px] bg-black/[0.04] dark:bg-white/[0.06]">
-                <Tooltip content="Focus Mode" position="bottom">
+              {/* Left Floating Glass Island: Sidebar Toggle & Document Wayfinding */}
+              <div
+                className={`apple-toolbar-island rounded-[14px] px-1.5 py-1 flex items-center gap-2 min-w-0 max-w-[55%] ${
+                  isTyping ? 'pointer-events-none' : 'pointer-events-auto'
+                }`}
+              >
+                <Tooltip content="Toggle Sidebar" position="right">
                   <button
-                    onClick={() => toggleSetting('focusMode')}
-                    className={`${toolbarBtnBase} ${settings.focusMode ? toolbarToggleActive : ''}`}
-                    aria-label={settings.focusMode ? 'Disable focus mode' : 'Enable focus mode'}
-                  >
-                    <Eye size={16} strokeWidth={1.85} />
-                  </button>
-                </Tooltip>
-
-                <Tooltip content="Typewriter Mode" position="bottom">
-                  <button
-                    onClick={() => toggleSetting('typewriterMode')}
-                    className={`${toolbarBtnBase} hidden sm:inline-flex ${
-                      settings.typewriterMode ? toolbarToggleActive : ''
+                    onClick={() => toggleSetting('showSidebar')}
+                    className={`${toolbarBtnBase} flex-shrink-0 ${
+                      settings.showSidebar
+                        ? 'bg-black/[0.07] dark:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7]'
+                        : ''
                     }`}
-                    aria-label={
-                      settings.typewriterMode ? 'Disable typewriter mode' : 'Enable typewriter mode'
-                    }
+                    aria-expanded={settings.showSidebar}
+                    aria-label="Toggle sidebar"
                   >
-                    <AlignCenter size={16} strokeWidth={1.85} />
+                    <PanelLeft size={17} strokeWidth={1.85} />
                   </button>
                 </Tooltip>
 
-                {settings.editorMode === 'source' && (
-                  <>
-                    <Tooltip content="Style Check" position="bottom">
-                      <button
-                        onClick={() => toggleSetting('styleCheck')}
-                        className={`${toolbarBtnBase} hidden sm:inline-flex ${
-                          settings.styleCheck ? toolbarToggleActive : ''
-                        }`}
-                        aria-label={
-                          settings.styleCheck ? 'Disable style check' : 'Enable style check'
-                        }
-                      >
-                        <TextSearch size={16} strokeWidth={1.85} />
-                      </button>
-                    </Tooltip>
-
-                    <Tooltip content="Highlight Pasted Text" position="bottom">
-                      <button
-                        onClick={() => toggleSetting('highlightPastedText')}
-                        className={`${toolbarBtnBase} hidden sm:inline-flex ${
-                          settings.highlightPastedText ? toolbarToggleActive : ''
-                        }`}
-                        aria-label={
-                          settings.highlightPastedText
-                            ? 'Disable pasted text highlighting'
-                            : 'Enable pasted text highlighting'
-                        }
-                      >
-                        <ClipboardPen size={16} strokeWidth={1.85} />
-                      </button>
-                    </Tooltip>
-                  </>
+                {activeFile && (
+                  <div className="flex items-center gap-2 min-w-0 pr-1.5">
+                    <span
+                      className="text-[13px] font-medium tracking-[-0.01em] text-[#1d1d1f]/90 dark:text-[#f5f5f7]/90 truncate"
+                      title={activeFile.path}
+                    >
+                      {activeFile.path}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 flex-shrink-0 px-2 py-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08]">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotClassName}`}
+                      />
+                      <span className={`text-[11px] apple-micro-label ${statusInfo.textClassName}`}>
+                        {statusInfo.text}
+                      </span>
+                    </span>
+                  </div>
                 )}
               </div>
 
-              <div className="h-4 w-px bg-black/[0.09] dark:bg-white/[0.12] mx-0.5" />
-
-              {/* View, Theme & Share Controls */}
-              <div className="flex items-center gap-1">
-                <Tooltip
-                  content={`Switch to ${settings.theme === 'light' ? 'Dark' : 'Light'} Mode`}
-                  position="bottom"
-                >
-                  <button
-                    onClick={() =>
-                      setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))
-                    }
-                    className={toolbarBtnBase}
-                    aria-label={
-                      settings.theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'
-                    }
-                  >
-                    {settings.theme === 'light' ? (
-                      <Moon size={16} strokeWidth={1.85} />
-                    ) : (
-                      <Sun size={16} strokeWidth={1.85} />
-                    )}
-                  </button>
-                </Tooltip>
-
-                {/* Spring-gliding Segmented Mode Switch (Rich Text <-> Markdown Source) */}
-                <Tooltip
-                  content={
-                    settings.editorMode === 'wysiwyg'
-                      ? 'Markdown Source (Ctrl+/)'
-                      : 'Rich Text View (Ctrl+/)'
-                  }
-                  position="bottom"
-                >
-                  <button
-                    onClick={toggleEditorMode}
-                    className="apple-press relative inline-flex items-center h-8 p-0.5 rounded-[10px] bg-black/[0.05] dark:bg-white/[0.075] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/40"
-                    aria-pressed={settings.editorMode === 'source'}
-                    aria-label={
-                      settings.editorMode === 'wysiwyg'
-                        ? 'Switch to Markdown source mode'
-                        : 'Switch to WYSIWYG mode'
-                    }
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`absolute left-0.5 top-0.5 w-7 h-7 rounded-[8px] bg-white/95 dark:bg-[#48484a] shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.18)] transition-transform duration-[350ms] ease-[cubic-bezier(0.34,1.45,0.64,1)] motion-reduce:transition-none ${
-                        settings.editorMode === 'source' ? 'translate-x-7' : 'translate-x-0'
-                      }`}
-                    />
-                    <span
-                      className={`relative z-10 inline-flex items-center justify-center w-7 h-7 transition-colors ${
-                        settings.editorMode === 'wysiwyg'
-                          ? 'text-[#0071e3] dark:text-[#409cff]'
-                          : 'text-[#86868b] dark:text-[#8e8e93]'
-                      }`}
-                    >
-                      <FileText size={14.5} strokeWidth={1.9} />
-                    </span>
-                    <span
-                      className={`relative z-10 inline-flex items-center justify-center w-7 h-7 transition-colors ${
-                        settings.editorMode === 'source'
-                          ? 'text-[#0071e3] dark:text-[#409cff]'
-                          : 'text-[#86868b] dark:text-[#8e8e93]'
-                      }`}
-                    >
-                      <Code2 size={14.5} strokeWidth={1.9} />
-                    </span>
-                  </button>
-                </Tooltip>
-
-                <div className="relative" ref={exportMenuRef}>
-                  <Tooltip content="Export" position="bottom">
+              {/* Right Floating Glass Island: Grouped Writing & View Controls */}
+              <div
+                className={`apple-toolbar-island rounded-[14px] px-1.5 py-1 flex items-center gap-1.5 flex-shrink-0 ${
+                  isTyping ? 'pointer-events-none' : 'pointer-events-auto'
+                }`}
+              >
+                {/* Writing Modes Cluster */}
+                <div className="flex items-center gap-0.5 p-0.5 rounded-[10px] bg-black/[0.04] dark:bg-white/[0.06]">
+                  <Tooltip content="Focus Mode" position="bottom">
                     <button
-                      onClick={() => setShowExportMenu(!showExportMenu)}
-                      className={`${toolbarBtnBase} ${
-                        showExportMenu
-                          ? 'bg-black/[0.08] dark:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7]'
-                          : ''
-                      } disabled:opacity-40 disabled:pointer-events-none`}
-                      ref={exportButtonRef}
-                      disabled={!activeFile}
-                      aria-expanded={showExportMenu}
-                      aria-controls="export-options"
-                      aria-label="Export"
+                      onClick={() => toggleSetting('focusMode')}
+                      className={`${toolbarBtnBase} ${settings.focusMode ? toolbarToggleActive : ''}`}
+                      aria-label={settings.focusMode ? 'Disable focus mode' : 'Enable focus mode'}
                     >
-                      <Share size={16} strokeWidth={1.85} />
+                      <Eye size={16} strokeWidth={1.85} />
                     </button>
                   </Tooltip>
-                  {showExportMenu && (
-                    <div className="absolute right-0 top-full pt-2.5 w-48 z-50 origin-top-right apple-materialize-popover">
-                      <div id="export-options" className="apple-popover-glass rounded-[15px] p-1.5">
+
+                  <Tooltip content="Typewriter Mode" position="bottom">
+                    <button
+                      onClick={() => toggleSetting('typewriterMode')}
+                      className={`${toolbarBtnBase} hidden sm:inline-flex ${
+                        settings.typewriterMode ? toolbarToggleActive : ''
+                      }`}
+                      aria-label={
+                        settings.typewriterMode
+                          ? 'Disable typewriter mode'
+                          : 'Enable typewriter mode'
+                      }
+                    >
+                      <AlignCenter size={16} strokeWidth={1.85} />
+                    </button>
+                  </Tooltip>
+
+                  <Tooltip content="Immersive Writing (Ctrl+Shift+F)" position="bottom">
+                    <button
+                      onClick={() => void enterImmersive()}
+                      disabled={!activeFile}
+                      className={`${toolbarBtnBase} disabled:opacity-40 disabled:pointer-events-none`}
+                      aria-label="Enter immersive writing mode"
+                    >
+                      <Maximize2 size={15} strokeWidth={1.85} />
+                    </button>
+                  </Tooltip>
+
+                  {settings.editorMode === 'source' && (
+                    <>
+                      <Tooltip content="Style Check" position="bottom">
                         <button
-                          onClick={() => handleExport('md')}
-                          className="apple-press flex items-center gap-2.5 w-full px-3 py-2 text-[13px] font-medium text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#0a84ff] rounded-[10px]"
+                          onClick={() => toggleSetting('styleCheck')}
+                          className={`${toolbarBtnBase} hidden sm:inline-flex ${
+                            settings.styleCheck ? toolbarToggleActive : ''
+                          }`}
+                          aria-label={
+                            settings.styleCheck ? 'Disable style check' : 'Enable style check'
+                          }
                         >
-                          <FileDown size={14} strokeWidth={1.85} className="opacity-75" />
-                          <span>Markdown</span>
+                          <TextSearch size={16} strokeWidth={1.85} />
                         </button>
+                      </Tooltip>
+
+                      <Tooltip content="Highlight Pasted Text" position="bottom">
                         <button
-                          onClick={() => handleExport('html')}
-                          className="apple-press flex items-center gap-2.5 w-full px-3 py-2 text-[13px] font-medium text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#0a84ff] rounded-[10px]"
+                          onClick={() => toggleSetting('highlightPastedText')}
+                          className={`${toolbarBtnBase} hidden sm:inline-flex ${
+                            settings.highlightPastedText ? toolbarToggleActive : ''
+                          }`}
+                          aria-label={
+                            settings.highlightPastedText
+                              ? 'Disable pasted text highlighting'
+                              : 'Enable pasted text highlighting'
+                          }
                         >
-                          <FileCode2 size={14} strokeWidth={1.85} className="opacity-75" />
-                          <span>HTML</span>
+                          <ClipboardPen size={16} strokeWidth={1.85} />
                         </button>
-                        <button
-                          onClick={() => handleExport('pdf')}
-                          className="apple-press flex items-center gap-2.5 w-full px-3 py-2 text-[13px] font-medium text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#0a84ff] rounded-[10px]"
-                        >
-                          <Printer size={14} strokeWidth={1.85} className="opacity-75" />
-                          <span>PDF (Print)</span>
-                        </button>
-                      </div>
-                    </div>
+                      </Tooltip>
+                    </>
                   )}
                 </div>
+
+                <div className="h-4 w-px bg-black/[0.09] dark:bg-white/[0.12] mx-0.5" />
+
+                {/* View, Theme & Share Controls */}
+                <div className="flex items-center gap-1">
+                  <Tooltip
+                    content={`Switch to ${settings.theme === 'light' ? 'Dark' : 'Light'} Mode`}
+                    position="bottom"
+                  >
+                    <button
+                      onClick={() =>
+                        setSettings((s) => ({
+                          ...s,
+                          theme: s.theme === 'light' ? 'dark' : 'light',
+                        }))
+                      }
+                      className={toolbarBtnBase}
+                      aria-label={
+                        settings.theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'
+                      }
+                    >
+                      {settings.theme === 'light' ? (
+                        <Moon size={16} strokeWidth={1.85} />
+                      ) : (
+                        <Sun size={16} strokeWidth={1.85} />
+                      )}
+                    </button>
+                  </Tooltip>
+
+                  {/* Spring-gliding Segmented Mode Switch (Rich Text <-> Markdown Source) */}
+                  <Tooltip
+                    content={
+                      settings.editorMode === 'wysiwyg'
+                        ? 'Markdown Source (Ctrl+/)'
+                        : 'Rich Text View (Ctrl+/)'
+                    }
+                    position="bottom"
+                  >
+                    <button
+                      onClick={toggleEditorMode}
+                      className="apple-press relative inline-flex items-center h-8 p-0.5 rounded-[10px] bg-black/[0.05] dark:bg-white/[0.075] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]/40"
+                      aria-pressed={settings.editorMode === 'source'}
+                      aria-label={
+                        settings.editorMode === 'wysiwyg'
+                          ? 'Switch to Markdown source mode'
+                          : 'Switch to WYSIWYG mode'
+                      }
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-0.5 top-0.5 w-7 h-7 rounded-[8px] bg-white/95 dark:bg-[#48484a] shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.18)] transition-transform duration-[350ms] ease-[cubic-bezier(0.34,1.45,0.64,1)] motion-reduce:transition-none ${
+                          settings.editorMode === 'source' ? 'translate-x-7' : 'translate-x-0'
+                        }`}
+                      />
+                      <span
+                        className={`relative z-10 inline-flex items-center justify-center w-7 h-7 transition-colors ${
+                          settings.editorMode === 'wysiwyg'
+                            ? 'text-[#0071e3] dark:text-[#409cff]'
+                            : 'text-[#86868b] dark:text-[#8e8e93]'
+                        }`}
+                      >
+                        <FileText size={14.5} strokeWidth={1.9} />
+                      </span>
+                      <span
+                        className={`relative z-10 inline-flex items-center justify-center w-7 h-7 transition-colors ${
+                          settings.editorMode === 'source'
+                            ? 'text-[#0071e3] dark:text-[#409cff]'
+                            : 'text-[#86868b] dark:text-[#8e8e93]'
+                        }`}
+                      >
+                        <Code2 size={14.5} strokeWidth={1.9} />
+                      </span>
+                    </button>
+                  </Tooltip>
+
+                  <div className="relative" ref={exportMenuRef}>
+                    <Tooltip content="Export" position="bottom">
+                      <button
+                        onClick={() => setShowExportMenu(!showExportMenu)}
+                        className={`${toolbarBtnBase} ${
+                          showExportMenu
+                            ? 'bg-black/[0.08] dark:bg-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7]'
+                            : ''
+                        } disabled:opacity-40 disabled:pointer-events-none`}
+                        ref={exportButtonRef}
+                        disabled={!activeFile}
+                        aria-expanded={showExportMenu}
+                        aria-controls="export-options"
+                        aria-label="Export"
+                      >
+                        <Share size={16} strokeWidth={1.85} />
+                      </button>
+                    </Tooltip>
+                    {showExportMenu && (
+                      <div className="absolute right-0 top-full pt-2.5 w-48 z-50 origin-top-right apple-materialize-popover">
+                        <div
+                          id="export-options"
+                          className="apple-popover-glass rounded-[15px] p-1.5"
+                        >
+                          <button
+                            onClick={() => handleExport('md')}
+                            className="apple-press flex items-center gap-2.5 w-full px-3 py-2 text-[13px] font-medium text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#0a84ff] rounded-[10px]"
+                          >
+                            <FileDown size={14} strokeWidth={1.85} className="opacity-75" />
+                            <span>Markdown</span>
+                          </button>
+                          <button
+                            onClick={() => handleExport('html')}
+                            className="apple-press flex items-center gap-2.5 w-full px-3 py-2 text-[13px] font-medium text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#0a84ff] rounded-[10px]"
+                          >
+                            <FileCode2 size={14} strokeWidth={1.85} className="opacity-75" />
+                            <span>HTML</span>
+                          </button>
+                          <button
+                            onClick={() => handleExport('pdf')}
+                            className="apple-press flex items-center gap-2.5 w-full px-3 py-2 text-[13px] font-medium text-left text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-[#0071e3] hover:text-white dark:hover:bg-[#0a84ff] rounded-[10px]"
+                          >
+                            <Printer size={14} strokeWidth={1.85} className="opacity-75" />
+                            <span>PDF (Print)</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          </header>
+            </header>
+          )}
 
           {/* Subtle Scroll-Edge Feather under Floating Glass Islands (§12) */}
-          <div
-            aria-hidden="true"
-            className={`apple-scroll-edge-top pointer-events-none absolute inset-x-0 top-0 h-16 z-10 transition-opacity duration-300 ${
-              isTyping ? 'opacity-0' : 'opacity-100'
-            }`}
-          />
+          {!isImmersive && (
+            <div
+              aria-hidden="true"
+              className={`apple-scroll-edge-top pointer-events-none absolute inset-x-0 top-0 h-16 z-10 transition-opacity duration-300 ${
+                isTyping ? 'opacity-0' : 'opacity-100'
+              }`}
+            />
+          )}
 
           {/* External Conflict Banner */}
           {workspace.saveStatus === 'conflict' && (
@@ -831,8 +1025,12 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
                       })
                     }
                     onTyping={handleTyping}
-                    focusMode={settings.focusMode}
-                    typewriterMode={settings.typewriterMode}
+                    focusMode={effectiveFocusMode}
+                    typewriterMode={effectiveTypewriterMode}
+                    activeFilePath={activeFile.path}
+                    onInsertImageAsset={handleInsertImageAsset}
+                    initialScrollSnapshot={restoredScrollSnapshot}
+                    scrollCaptureRef={editorScrollCaptureRef}
                   />
                 ) : (
                   <Editor
@@ -840,14 +1038,16 @@ const App: React.FC<AppProps> = ({ workspaceAdapter = defaultWorkspaceAdapter })
                     content={activeFile.content}
                     onChange={(content) => workspace.updateActiveContent(activeFile.path, content)}
                     onTyping={handleTyping}
-                    focusMode={settings.focusMode}
-                    typewriterMode={settings.typewriterMode}
+                    focusMode={effectiveFocusMode}
+                    typewriterMode={effectiveTypewriterMode}
                     styleCheck={settings.styleCheck}
                     pastedRanges={workspace.activePastedRanges}
                     onPastedRangesChange={(ranges: PastedRange[]) =>
                       workspace.updatePastedRanges(activeFile.path, ranges)
                     }
                     highlightPastedText={settings.highlightPastedText}
+                    initialScrollSnapshot={restoredScrollSnapshot}
+                    scrollCaptureRef={editorScrollCaptureRef}
                   />
                 )}
               </div>

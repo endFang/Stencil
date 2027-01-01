@@ -4,6 +4,11 @@ import { PastedRange } from '../types';
 import { Eraser } from 'lucide-react';
 import { getTextChange, getPastedSegments, updatePastedRanges } from '../utils/editorUtils';
 import { createScrollSpring, ScrollSpringHandle } from '../utils/springPhysics';
+import {
+  EditorScrollSnapshot,
+  findBestLineOffsetForAnchor,
+  stripMarkdownForAnchor,
+} from '../utils/scrollSync';
 
 const EMPTY_RANGES: PastedRange[] = [];
 
@@ -17,6 +22,8 @@ interface EditorProps {
   pastedRanges?: PastedRange[];
   onPastedRangesChange?: (ranges: PastedRange[]) => void;
   highlightPastedText: boolean;
+  initialScrollSnapshot?: EditorScrollSnapshot | null;
+  scrollCaptureRef?: React.MutableRefObject<(() => EditorScrollSnapshot | null) | null>;
 }
 
 function toGlobalRegex(regex: RegExp): RegExp {
@@ -155,6 +162,20 @@ function syncMirrorStyles(textarea: HTMLTextAreaElement, mirror: HTMLDivElement)
   mirror.style.borderStyle = computed.borderStyle;
 }
 
+function measureCharOffsetTop(
+  textarea: HTMLTextAreaElement,
+  measurer: CaretMeasurer,
+  charIndex: number,
+  alreadySynced = false,
+): number {
+  const clampedIndex = Math.max(0, Math.min(charIndex, textarea.value.length));
+  if (!alreadySynced) {
+    syncMirrorStyles(textarea, measurer.mirror);
+  }
+  measurer.textNode.data = textarea.value.slice(0, clampedIndex);
+  return measurer.marker.offsetTop;
+}
+
 function computeCenteredScrollTop(
   textarea: HTMLTextAreaElement,
   measurer: CaretMeasurer,
@@ -162,12 +183,7 @@ function computeCenteredScrollTop(
 ): number | null {
   if (textarea.clientWidth === 0 || textarea.clientHeight === 0) return null;
 
-  const clampedIndex = Math.max(0, Math.min(caretIndex, textarea.value.length));
-
-  syncMirrorStyles(textarea, measurer.mirror);
-  measurer.textNode.data = textarea.value.slice(0, clampedIndex);
-
-  const caretTop = measurer.marker.offsetTop;
+  const caretTop = measureCharOffsetTop(textarea, measurer, caretIndex);
   const lineHeight = getLineHeightPx(textarea);
   const desiredScrollTop = caretTop - textarea.clientHeight / 2 + lineHeight / 2;
 
@@ -185,6 +201,8 @@ export const Editor: React.FC<EditorProps> = ({
   pastedRanges = EMPTY_RANGES,
   onPastedRangesChange,
   highlightPastedText,
+  initialScrollSnapshot = null,
+  scrollCaptureRef,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -194,6 +212,8 @@ export const Editor: React.FC<EditorProps> = ({
   const scrollSpringRef = useRef<ScrollSpringHandle | null>(null);
   const pendingTypewriterCenterRef = useRef(false);
   const pendingTypewriterCaretIndexRef = useRef(0);
+  const initialScrollSnapshotRef = useRef<EditorScrollSnapshot | null>(initialScrollSnapshot);
+  const prevTypewriterModeRef = useRef(typewriterMode);
 
   // Track selection for calculating diffs correctly
   const selectionRef = useRef({ start: 0, end: 0 });
@@ -344,6 +364,110 @@ export const Editor: React.FC<EditorProps> = ({
     };
   }, []);
 
+  // Expose synchronous scroll snapshot capture before switching to WYSIWYG mode.
+  useLayoutEffect(() => {
+    if (!scrollCaptureRef) return;
+    scrollCaptureRef.current = () => {
+      const textarea = textareaRef.current;
+      if (!textarea) return null;
+      const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
+      const scrollRatio =
+        maxScroll > 0 ? Math.max(0, Math.min(1, textarea.scrollTop / maxScroll)) : 0;
+
+      if (textarea.scrollTop <= 2) {
+        return { scrollRatio: 0 };
+      }
+
+      const text = textarea.value;
+      if (!text || textarea.clientWidth === 0 || textarea.clientHeight === 0) {
+        return { scrollRatio };
+      }
+
+      const lines = text.split('\n');
+      const lineOffsets: number[] = [];
+      let cursor = 0;
+      for (const line of lines) {
+        lineOffsets.push(cursor);
+        cursor += line.length + 1;
+      }
+
+      if (!caretMeasurerRef.current) {
+        caretMeasurerRef.current = createCaretMeasurer();
+      }
+      const measurer = caretMeasurerRef.current;
+      syncMirrorStyles(textarea, measurer.mirror);
+
+      // Binary search for the first line at or below the viewport top.
+      let lo = 0;
+      let hi = lineOffsets.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const top = measureCharOffsetTop(textarea, measurer, lineOffsets[mid], true);
+        if (top < textarea.scrollTop) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+
+      let anchorText: string | undefined;
+      let anchorRatio: number | undefined;
+      let anchorViewportOffset: number | undefined;
+      const totalLen = Math.max(1, text.length);
+
+      for (let i = lo; i < Math.min(lines.length, lo + 20); i += 1) {
+        const stripped = stripMarkdownForAnchor(lines[i]);
+        if (stripped.length >= 2) {
+          const lineTop = measureCharOffsetTop(textarea, measurer, lineOffsets[i], true);
+          anchorText = stripped;
+          anchorRatio = lineOffsets[i] / totalLen;
+          anchorViewportOffset = lineTop - textarea.scrollTop;
+          break;
+        }
+      }
+
+      return { scrollRatio, anchorText, anchorRatio, anchorViewportOffset };
+    };
+    return () => {
+      scrollCaptureRef.current = null;
+    };
+  }, [scrollCaptureRef]);
+
+  // Restore scroll position seamlessly when switching from WYSIWYG mode.
+  useLayoutEffect(() => {
+    const snapshot = initialScrollSnapshotRef.current;
+    const textarea = textareaRef.current;
+    if (!snapshot || !textarea) return;
+
+    const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
+    let nextScrollTop: number | null = null;
+
+    if (snapshot.scrollRatio <= 0 && !snapshot.anchorText) {
+      nextScrollTop = 0;
+    } else if (snapshot.anchorText && textarea.clientWidth > 0 && textarea.clientHeight > 0) {
+      const charOffset = findBestLineOffsetForAnchor(
+        textarea.value,
+        snapshot.anchorText,
+        snapshot.anchorRatio ?? snapshot.scrollRatio,
+      );
+      if (charOffset !== null) {
+        if (!caretMeasurerRef.current) {
+          caretMeasurerRef.current = createCaretMeasurer();
+        }
+        const lineTop = measureCharOffsetTop(textarea, caretMeasurerRef.current, charOffset);
+        const desiredOffset = snapshot.anchorViewportOffset ?? 24;
+        nextScrollTop = Math.max(0, Math.min(lineTop - desiredOffset, maxScroll));
+      }
+    }
+
+    if (nextScrollTop === null) {
+      nextScrollTop = Math.max(0, Math.min(snapshot.scrollRatio * maxScroll, maxScroll));
+    }
+
+    textarea.scrollTop = nextScrollTop;
+    syncBackdropScroll(nextScrollTop);
+  }, [syncBackdropScroll]);
+
   // Run typewriter centering after the new content has been laid out.
   useLayoutEffect(() => {
     if (!typewriterMode) return;
@@ -353,9 +477,12 @@ export const Editor: React.FC<EditorProps> = ({
     centerCaretAt(pendingTypewriterCaretIndexRef.current);
   }, [content, typewriterMode, centerCaretAt]);
 
-  // Center immediately when enabling typewriter mode.
+  // Center immediately when enabling typewriter mode (skip initial mount if restoring scroll position).
   useLayoutEffect(() => {
+    const justEnabled = !prevTypewriterModeRef.current && typewriterMode;
+    prevTypewriterModeRef.current = typewriterMode;
     if (!typewriterMode) return;
+    if (initialScrollSnapshotRef.current && !justEnabled) return;
     centerCaretAt(selectionRef.current.start);
   }, [typewriterMode, centerCaretAt]);
 
