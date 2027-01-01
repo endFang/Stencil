@@ -1,100 +1,40 @@
-# write0
+# Stencil
 
 <p align="center">
-  <img src="public/og-image.png" alt="write0" />
+  <img src="public/web-app-manifest-192x192.png" alt="Stencil" width="96" />
 </p>
 
 <p align="center">
-  <a href="https://opensource.org/licenses/MIT">
+  <a href="LICENSE">
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" />
   </a>
-  <a href="#">
-    <img alt="Architecture: Static" src="https://img.shields.io/badge/Architecture-Static-green" />
-  </a>
 </p>
 
 <p align="center">
-  <strong>write0</strong> is a distraction-free markdown writing environment designed for the modern web — a <strong>100% client-side application</strong> (no backend, no databases, no API routes).
-</p>
-
-<p align="center">
-  Inspired by minimalist writing tools like <a href="https://ia.net/writer">iA Writer</a>, with a fully client-side, open-source implementation.
+  <strong>Stencil</strong> is a minimalist, local-first Markdown desktop writing app built with Electron, React, and Tiptap — directly editing <code>.md</code> / <code>.txt</code> files in any folder on your machine.
 </p>
 
 ---
 
-## ✨ Features
+## Features
 
-### 🧘 Distraction-Free Environment
-
-The interface is designed to disappear when you start writing. The sidebar and toolbar gently fade away after 1.5 seconds of typing, leaving nothing but you and your thoughts. They reappear instantly the moment you move your mouse.
-
-### 🎯 Focus Mode
-
-Keep your attention where it belongs. Focus Mode dims all paragraphs except the one you are currently editing, helping you maintain "flow" and preventing your eyes from wandering.
-
-### 🔍 Real-time Style Check
-
-Improve your writing as you go. write0 automatically highlights:
-
-- **Blue**: Adverbs (e.g., "truly", "quickly", "softly")
-- **Purple**: Weak verbs (e.g., "was", "is", "have", "get")
-  This visual feedback helps you craft stronger, more active prose.
-
-### 📄 Live Markdown Preview
-
-Toggle a split-screen preview to see your markdown rendered in real-time. Whether you're writing technical docs or a novel, the preview ensures your formatting is always on point.
-
-### 📥 Universal Export
-
-Take your work anywhere. Export your documents with a single click as:
-
-- **Markdown (.md)**: Standard format for cross-platform compatibility.
-- **HTML**: Web-ready content.
-- **PDF**: Print-optimized documents with a clean, professional layout.
+- **Local Folder Workspace**: Open any local folder, browse nested directories, autosave edits, detect external disk changes, and move deleted items safely to the system Trash.
+- **WYSIWYG & Markdown Dual Mode**: Write with rendered formatting by default (headings, lists, task checklists, quotes, code blocks, tables), or toggle raw Markdown source anytime with `Ctrl / Cmd + /`.
+- **Distraction-Free & Focus Mode**: The toolbar fades away while you type; Focus Mode dims inactive paragraphs; Typewriter Mode keeps your active line centered with smooth spring scrolling.
+- **Source Mode Writing Aids**: Smart paste highlighting and style check (adverbs / weak verbs) when editing in Markdown source mode.
+- **Export**: Export documents to Markdown (`.md`), HTML, or PDF (print).
 
 ---
 
-### Protecting your writing
+## Getting Started
 
-Keep an exported copy of important drafts. Clearing site data removes your local library. If another tab has changed the saved library, write0 pauses the conflicting save. Export each changed draft as Markdown before reloading. Changes across tabs are not merged automatically.
-
-If write0 cannot read your library, it leaves the stored documents untouched. Export any new work before leaving the page and keep the site data intact for recovery.
-
----
-
-## 🖼️ Screenshots
-
-<p align="center">
-  <img src="public/write_full.png" alt="Editor + sidebar" width="900" />
-</p>
-
-<p align="center">
-  <img src="public/write_focus-mode.png" alt="Focus Mode" width="900" />
-</p>
-
-## 🛠️ Architecture: Web Native
-
-write0 is a **100% client-side** app:
-
-- **Vite + React**: Local development with fast HMR and a static production build.
-- **Tailwind CSS** and the typography plugin generate a static stylesheet during the Vite build.
-- **LocalStorage**: Documents and settings are stored locally in your browser (no accounts, no server storage).
-- **Exports**: HTML/Markdown export downloads a file; “PDF” uses the browser print dialog.
-
----
-
-## 🚀 Getting Started
-
-You can test it out [here](https://write.omarbadri.dev/).
-
-### Local Development (Vite)
-
-Use Node.js 22.13+ (22.x) or Node.js 24.x for development and tests. Install dependencies, then start the dev server:
+Use Node.js 22.13+ (22.x) or 24.x.
 
 ```bash
 npm install
-npm run dev
+npm run dev           # Launch Electron desktop app with Vite HMR
+npm run start:desktop # Build and launch production desktop app
+npm run pack:win      # Package Windows installer & portable .exe (release/)
 ```
 
 ### Quality Checks
@@ -104,51 +44,15 @@ npm run typecheck
 npm run lint
 npm run format:check
 npm test
-```
-
-Regression tests cover document persistence, stale tabs, malformed storage, mobile preview, editor undo/redo and paste tracking, safe exports, and keyboard focus in dialogs.
-
-### Production Build
-
-```bash
 npm run build
-npm run preview
 ```
 
 ---
 
-## 📂 Project Structure
+## Credits & License
 
-```text
-/
-├── index.html       # Entry point
-├── App.tsx          # Main application logic
-├── components/      # Modular UI components
-├── utils/           # Export and Markdown logic
-├── constants.ts     # Style check regex and defaults
-└── types.ts         # TypeScript definitions
-```
+Maintained by **endFang**.
 
----
+Originally derived from [omarbdri/write0](https://github.com/omarbdri/write0) (MIT License) and inspired by minimalist writing tools like [iA Writer](https://ia.net/writer).
 
-## 🤝 Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and guidelines.
-
----
-
-## 🙏 Inspiration
-
-This project is inspired by minimalist writing tools like [iA Writer](https://ia.net/writer) — especially the focus on minimalism, clarity, and staying out of the way while you write.
-
----
-
-## 📜 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
-
----
-
-<p align="center">
-  Built with ❤️ for writers everywhere.
-</p>
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.

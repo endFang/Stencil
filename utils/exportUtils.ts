@@ -3,16 +3,22 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { normalizeMarkdownForNestedLists } from './markdownUtils';
+import { normalizeMarkdownForNestedLists, splitFrontmatter } from './markdownUtils';
 
 /** Use the same safe Markdown renderer as the preview, including GFM. */
 export function renderMarkdownHTML(content: string): string {
-  return renderToStaticMarkup(
+  const parsedFrontmatter = splitFrontmatter(content);
+  const frontmatterHtml = parsedFrontmatter
+    ? `<pre class="frontmatter">${escapeHtml(parsedFrontmatter.frontmatter)}</pre>`
+    : '';
+  const body = parsedFrontmatter ? parsedFrontmatter.body : content;
+  const bodyHtml = renderToStaticMarkup(
     createElement(ReactMarkdown, {
       remarkPlugins: [remarkGfm],
-      children: normalizeMarkdownForNestedLists(content),
+      children: normalizeMarkdownForNestedLists(body),
     }),
   );
+  return `${frontmatterHtml}${bodyHtml}`;
 }
 
 function escapeHtml(text: string): string {
@@ -157,6 +163,19 @@ pre code {
     background: none;
     padding: 0;
     color: inherit;
+}
+
+pre.frontmatter {
+    background-color: #f9fafb;
+    color: #6b7280;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 8pt 10pt;
+    margin: 0 0 1.5em 0;
+    font-size: 0.78em;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
 }
 
 /* Tables */

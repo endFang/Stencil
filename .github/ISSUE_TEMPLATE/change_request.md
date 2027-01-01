@@ -24,4 +24,4 @@ What this should _not_ do.
 
 ## Notes
 
-write0 is client-only; anything shipped to the browser is public.
+Stencil is local-first; avoid introducing remote telemetry or backend dependencies.

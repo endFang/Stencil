@@ -1,6 +1,6 @@
-# Contributing to write0
+# Contributing to Stencil
 
-Thanks for taking the time to contribute! write0 is a **100% client-side** app (no backend, no API routes). Please keep changes small, reviewable, and focused.
+Thanks for taking the time to contribute! Stencil is a local-first desktop Markdown writing app. Please keep changes small, reviewable, and focused.
 
 ## Quick Start
 

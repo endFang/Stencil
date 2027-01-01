@@ -1,3 +1,33 @@
+export interface SplitFrontmatterResult {
+  /** Raw YAML text between the opening and closing `---` delimiters. */
+  frontmatter: string;
+  /** Remaining Markdown body after the closing `---` line. */
+  body: string;
+  /** Exact matched frontmatter block including delimiters and trailing newline. */
+  raw: string;
+}
+
+const FRONTMATTER_REGEX = /^---[ \t]*\r?\n([^\r\n][\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const YAML_KEY_LINE_REGEX = /^[^#\s:][^:\r\n]*:(?:[ \t]|$)/m;
+
+/**
+ * Extracts a leading YAML frontmatter block delimited by `---` lines.
+ * Returns null if the document does not start with valid key-value frontmatter.
+ */
+export function splitFrontmatter(markdown: string): SplitFrontmatterResult | null {
+  const match = FRONTMATTER_REGEX.exec(markdown);
+  if (!match) return null;
+
+  const frontmatter = match[1];
+  if (!YAML_KEY_LINE_REGEX.test(frontmatter)) return null;
+
+  return {
+    frontmatter,
+    body: markdown.slice(match[0].length),
+    raw: match[0],
+  };
+}
+
 /**
  * Normalizes markdown so that a bulleted list placed "between" ordered list items
  * is treated as a nested list under the preceding ordered item.
@@ -19,7 +49,9 @@
  * 3. Next
  */
 export function normalizeMarkdownForNestedLists(markdown: string): string {
-  const lines = markdown.split(/\r?\n/);
+  const parsedFrontmatter = splitFrontmatter(markdown);
+  const body = parsedFrontmatter ? parsedFrontmatter.body : markdown;
+  const lines = body.split(/\r?\n/);
 
   let fence: { marker: string; length: number } | null = null;
   let orderedIndent = 4;
@@ -105,5 +137,6 @@ export function normalizeMarkdownForNestedLists(markdown: string): string {
     out.push(line);
   }
 
-  return out.join('\n');
+  const normalizedBody = out.join('\n');
+  return parsedFrontmatter ? `${parsedFrontmatter.raw}${normalizedBody}` : normalizedBody;
 }

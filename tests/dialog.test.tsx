@@ -9,12 +9,12 @@ it('keeps focus stable across parent renders and traps Tab inside help', () => {
   const gotIt = screen.getByRole('button', { name: 'Got it' });
   gotIt.focus();
   view.rerender(<HelpModal isOpen={true} onClose={() => {}} />);
+  const closeButton = screen.getByRole('button', { name: 'Close help dialog' });
   expect(document.activeElement).toBe(gotIt);
-  screen.getByRole('link', { name: 'X' }).focus();
   fireEvent.keyDown(window, { key: 'Tab' });
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close help dialog' }));
+  expect(document.activeElement).toBe(closeButton);
   fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
-  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'X' }));
+  expect(document.activeElement).toBe(gotIt);
 });
 
 it('returns focus to the dialog trigger on close', () => {

@@ -17,7 +17,7 @@ export const STYLE_RULES: StyleRule[] = [
     label: 'Passive Voice',
     description: 'Passive voice often makes sentences wordy and vague. Use the active voice.',
     color:
-      'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300 border-b-2 border-green-500',
+      'bg-[#34c759]/14 text-[#1e7e34] dark:bg-[#30d158]/20 dark:text-[#6ee7b7] border-b-2 border-[#34c759]/75 dark:border-[#30d158]/75 rounded-[2px]',
     regex:
       /\b(am|are|is|was|were|be|been|being)\s+(\w+ed|drawn|shown|taken|thrown|eaten|written|seen|done|gone)\b/gi,
     priority: 10,
@@ -27,7 +27,7 @@ export const STYLE_RULES: StyleRule[] = [
     label: 'Weak Verb',
     description: 'Weak verbs (be-verbs) describe state, not action. Try a stronger verb.',
     color:
-      'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300 border-b-2 border-purple-500',
+      'bg-[#af52de]/14 text-[#7c2da8] dark:bg-[#bf5af2]/20 dark:text-[#d8b4fe] border-b-2 border-[#af52de]/75 dark:border-[#bf5af2]/75 rounded-[2px]',
     regex: /\b(is|are|was|were|be|been|being)\b/gi,
     priority: 5,
   },
@@ -36,7 +36,7 @@ export const STYLE_RULES: StyleRule[] = [
     label: 'Adverb',
     description: 'Adverbs can be a sign of weak verbs. "She ran quickly" -> "She sprinted".',
     color:
-      'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300 border-b-2 border-blue-500',
+      'bg-[#0071e3]/12 text-[#0055ad] dark:bg-[#0a84ff]/20 dark:text-[#7cc4ff] border-b-2 border-[#0071e3]/75 dark:border-[#0a84ff]/75 rounded-[2px]',
     regex: /\b\w{2,}ly\b/gi,
     priority: 6,
   },
@@ -45,7 +45,7 @@ export const STYLE_RULES: StyleRule[] = [
     label: 'Filler Word',
     description: 'Filler words add clutter without meaning.',
     color:
-      'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300 border-b-2 border-yellow-500',
+      'bg-[#ffcc00]/22 text-[#8a6500] dark:bg-[#ffd60a]/20 dark:text-[#fde047] border-b-2 border-[#ff9500]/80 dark:border-[#ffd60a]/75 rounded-[2px]',
     regex:
       /\b(just|very|really|literally|basically|actually|virtually|totally|essentially|absolute|obviously)\b/gi,
     priority: 7,
@@ -56,7 +56,7 @@ export const STYLE_RULES: StyleRule[] = [
     description:
       'Often shows up as a light verb + noun phrase (e.g., "make a decision" -> "decide"). This check is a heuristic, not a dictionary.',
     color:
-      'bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-300 border-b-2 border-pink-500',
+      'bg-[#ff2d55]/12 text-[#b91c48] dark:bg-[#ff375f]/20 dark:text-[#fda4af] border-b-2 border-[#ff2d55]/75 dark:border-[#ff375f]/75 rounded-[2px]',
     // Match common "light verb" + nominalization phrases instead of any standalone -tion/-ment/-ance/-ence noun.
     // This dramatically reduces false positives like "distance" or "sentence".
     regex:
@@ -67,7 +67,8 @@ export const STYLE_RULES: StyleRule[] = [
     id: 'complex',
     label: 'Complex Word',
     description: "Don't use a $10 word when a $1 word will do.",
-    color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 border-b-2 border-red-500',
+    color:
+      'bg-[#ff3b30]/12 text-[#c81e1e] dark:bg-[#ff453a]/20 dark:text-[#fca5a5] border-b-2 border-[#ff3b30]/80 dark:border-[#ff453a]/80 rounded-[2px]',
     regex:
       /\b(utilize|facilitate|implement|endeavor|subsequently|accordingly|commence|approximately|ascertain)\b/gi,
     priority: 6,
@@ -77,34 +78,9 @@ export const STYLE_RULES: StyleRule[] = [
     label: 'Cliché',
     description: 'Clichés are tired phrases. Be original.',
     color:
-      'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300 border-b-2 border-orange-500',
+      'bg-[#ff9500]/15 text-[#b45309] dark:bg-[#ff9f0a]/20 dark:text-[#fdba74] border-b-2 border-[#ff9500]/80 dark:border-[#ff9f0a]/80 rounded-[2px]',
     regex:
       /\b(at the end of the day|avoid like the plague|better late than never|bite the bullet|break the ice)\b/gi,
     priority: 8,
   },
 ];
-
-export const INITIAL_DOC_ID = 'welcome-note';
-export const INITIAL_FOLDER_ID = 'my-notes';
-
-export const WELCOME_CONTENT = `# Welcome to write0
-
-This is a distraction-free writing environment designed to help you focus.
-
-## Key Features
-
-- **Distraction-Free Writing**: The UI fades away automatically while you type.
-- **Smart Pasting**: Text pasted from other sources is highlighted so you can maintain your own voice.
-- **Focus Mode**: Highlight the current paragraph and dim the rest to stay focused.
-- **Style Check**: Identify weasel words, adverbs, and passive voice to tighten your prose.
-- **Export Options**: Download your work as Markdown, HTML, or PDF.
-- **Split View**: Write and preview your formatted text side-by-side.
-
-## Writing Tips
-
-1. Write first, edit later.
-2. Keep sentences short.
-3. Use active voice.
-
-Enjoy your writing session.
-`;

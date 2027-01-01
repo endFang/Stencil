@@ -1,16 +1,22 @@
+import type { SupportedExtension } from './utils/workspace/types';
+
 export interface PastedRange {
   start: number;
   end: number;
 }
 
-export interface Document {
-  id: string;
+export type EditorMode = 'wysiwyg' | 'source';
+
+export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+
+export interface ActiveWorkspaceFile {
+  path: string;
+  name: string;
   title: string;
+  extension: SupportedExtension;
   content: string;
-  folderId: string;
   updatedAt: number;
-  hasCustomTitle?: boolean;
-  pastedRanges?: PastedRange[];
+  reloadVersion: number;
 }
 
 export interface AppSettings {
@@ -18,7 +24,7 @@ export interface AppSettings {
   focusMode: boolean;
   typewriterMode: boolean; // Keeps cursor centered vertically while typing
   styleCheck: boolean;
-  showPreview: boolean;
+  editorMode: EditorMode;
   showSidebar: boolean;
   highlightPastedText: boolean;
 }

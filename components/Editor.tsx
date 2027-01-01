@@ -3,6 +3,7 @@ import { STYLE_RULES, StyleRule } from '../constants';
 import { PastedRange } from '../types';
 import { Eraser } from 'lucide-react';
 import { getTextChange, getPastedSegments, updatePastedRanges } from '../utils/editorUtils';
+import { createScrollSpring, ScrollSpringHandle } from '../utils/springPhysics';
 
 const EMPTY_RANGES: PastedRange[] = [];
 
@@ -13,11 +14,9 @@ interface EditorProps {
   focusMode: boolean;
   typewriterMode: boolean;
   styleCheck: boolean;
-  isSplitMode?: boolean;
   pastedRanges?: PastedRange[];
   onPastedRangesChange?: (ranges: PastedRange[]) => void;
   highlightPastedText: boolean;
-  onCursorOffsetChange?: (offset: number) => void;
 }
 
 function toGlobalRegex(regex: RegExp): RegExp {
@@ -144,16 +143,24 @@ function syncMirrorStyles(textarea: HTMLTextAreaElement, mirror: HTMLDivElement)
   mirror.style.whiteSpace = computed.whiteSpace;
   mirror.style.overflowWrap = computed.overflowWrap;
   mirror.style.wordBreak = computed.wordBreak;
-  mirror.style.padding = computed.padding;
-  mirror.style.border = computed.border;
+  mirror.style.tabSize = computed.tabSize;
+  mirror.style.paddingTop = computed.paddingTop;
+  mirror.style.paddingRight = computed.paddingRight;
+  mirror.style.paddingBottom = computed.paddingBottom;
+  mirror.style.paddingLeft = computed.paddingLeft;
+  mirror.style.borderTopWidth = computed.borderTopWidth;
+  mirror.style.borderRightWidth = computed.borderRightWidth;
+  mirror.style.borderBottomWidth = computed.borderBottomWidth;
+  mirror.style.borderLeftWidth = computed.borderLeftWidth;
+  mirror.style.borderStyle = computed.borderStyle;
 }
 
-function centerCaretInTextarea(
+function computeCenteredScrollTop(
   textarea: HTMLTextAreaElement,
   measurer: CaretMeasurer,
   caretIndex: number,
-) {
-  if (textarea.clientWidth === 0 || textarea.clientHeight === 0) return;
+): number | null {
+  if (textarea.clientWidth === 0 || textarea.clientHeight === 0) return null;
 
   const clampedIndex = Math.max(0, Math.min(caretIndex, textarea.value.length));
 
@@ -165,11 +172,7 @@ function centerCaretInTextarea(
   const desiredScrollTop = caretTop - textarea.clientHeight / 2 + lineHeight / 2;
 
   const maxScrollTop = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
-  const clamped = Math.max(0, Math.min(desiredScrollTop, maxScrollTop));
-
-  if (Math.abs(textarea.scrollTop - clamped) > 0.5) {
-    textarea.scrollTop = clamped;
-  }
+  return Math.max(0, Math.min(desiredScrollTop, maxScrollTop));
 }
 
 export const Editor: React.FC<EditorProps> = ({
@@ -179,17 +182,16 @@ export const Editor: React.FC<EditorProps> = ({
   focusMode,
   typewriterMode,
   styleCheck,
-  isSplitMode,
   pastedRanges = EMPTY_RANGES,
   onPastedRangesChange,
   highlightPastedText,
-  onCursorOffsetChange,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const [cursorOffset, setCursorOffset] = useState(0);
 
   const caretMeasurerRef = useRef<CaretMeasurer | null>(null);
+  const scrollSpringRef = useRef<ScrollSpringHandle | null>(null);
   const pendingTypewriterCenterRef = useRef(false);
   const pendingTypewriterCaretIndexRef = useRef(0);
 
@@ -200,6 +202,9 @@ export const Editor: React.FC<EditorProps> = ({
   const prevContentRef = useRef(content);
   // Mark when a paste happens to avoid double-processing
   const pendingPasteRef = useRef<{ start: number; end: number } | null>(null);
+  // Track IME composition so intermediate pinyin/preedit text never pollutes history or pastedRanges
+  const isComposingRef = useRef(false);
+  const compositionSnapshotRef = useRef<{ content: string; ranges: PastedRange[] } | null>(null);
 
   // State for the active suggestion card
   const [activeMatch, setActiveMatch] = useState<{
@@ -229,8 +234,8 @@ export const Editor: React.FC<EditorProps> = ({
     }
 
     const handler = setTimeout(() => {
-      // Don't check if we are selecting a range (too noisy)
-      if (selectionRef.current.start !== selectionRef.current.end) {
+      // Don't check during IME composition or while selecting a range (too noisy)
+      if (isComposingRef.current || selectionRef.current.start !== selectionRef.current.end) {
         setActiveMatch(null);
         return;
       }
@@ -278,10 +283,55 @@ export const Editor: React.FC<EditorProps> = ({
     hideToolbar();
   };
 
-  const syncBackdropScroll = useCallback(() => {
+  const syncBackdropScroll = useCallback((scrollTop?: number) => {
     if (textareaRef.current && backdropRef.current) {
-      backdropRef.current.scrollTop = textareaRef.current.scrollTop;
+      backdropRef.current.scrollTop = scrollTop ?? textareaRef.current.scrollTop;
     }
+  }, []);
+
+  useEffect(() => {
+    const spring = createScrollSpring(
+      () => textareaRef.current,
+      { dampingRatio: 0.88, response: 0.34 },
+      (nextTop) => {
+        if (backdropRef.current) {
+          backdropRef.current.scrollTop = nextTop;
+        }
+      },
+    );
+    scrollSpringRef.current = spring;
+    return () => {
+      spring.destroy();
+      scrollSpringRef.current = null;
+    };
+  }, []);
+
+  const centerCaretAt = useCallback(
+    (caretIndex: number, immediate = false) => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      if (!caretMeasurerRef.current) {
+        caretMeasurerRef.current = createCaretMeasurer();
+      }
+      const targetScrollTop = computeCenteredScrollTop(
+        textarea,
+        caretMeasurerRef.current,
+        caretIndex,
+      );
+      if (targetScrollTop === null) return;
+      if (scrollSpringRef.current) {
+        scrollSpringRef.current.scrollTo(targetScrollTop, { immediate });
+      } else {
+        textarea.scrollTop = targetScrollTop;
+        syncBackdropScroll(targetScrollTop);
+      }
+    },
+    [syncBackdropScroll],
+  );
+
+  // Yield immediately whenever the user scrolls manually with wheel or touch
+  const handleManualScrollInterrupt = useCallback(() => {
+    scrollSpringRef.current?.interrupt();
   }, []);
 
   useEffect(() => {
@@ -299,21 +349,25 @@ export const Editor: React.FC<EditorProps> = ({
     if (!typewriterMode) return;
     if (!pendingTypewriterCenterRef.current) return;
 
-    const textarea = textareaRef.current;
     pendingTypewriterCenterRef.current = false;
+    centerCaretAt(pendingTypewriterCaretIndexRef.current);
+  }, [content, typewriterMode, centerCaretAt]);
 
-    if (!textarea) return;
-    if (!caretMeasurerRef.current) {
-      caretMeasurerRef.current = createCaretMeasurer();
-    }
+  // Center immediately when enabling typewriter mode.
+  useLayoutEffect(() => {
+    if (!typewriterMode) return;
+    centerCaretAt(selectionRef.current.start);
+  }, [typewriterMode, centerCaretAt]);
 
-    centerCaretInTextarea(
-      textarea,
-      caretMeasurerRef.current,
-      pendingTypewriterCaretIndexRef.current,
-    );
-    syncBackdropScroll();
-  }, [content, typewriterMode, syncBackdropScroll]);
+  // Keep the active line centered when the viewport resizes in typewriter mode.
+  useEffect(() => {
+    if (!typewriterMode) return;
+    const handleResize = () => {
+      centerCaretAt(selectionRef.current.start, true);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [typewriterMode, centerCaretAt]);
 
   // --- History Management ---
   const editKindRef = useRef<'typing' | 'change'>('change');
@@ -334,6 +388,71 @@ export const Editor: React.FC<EditorProps> = ({
 
   const isUndoingRef = useRef(false);
 
+  const commitHistory = useCallback(
+    (
+      nextContent: string,
+      nextRanges: PastedRange[],
+      nextSelection: { start: number; end: number },
+      kind: 'typing' | 'change',
+    ) => {
+      const currentHistory = historyRef.current;
+      const prevEntry = currentHistory.stack[currentHistory.currentIndex];
+      if (prevEntry && prevEntry.content === nextContent && prevEntry.ranges === nextRanges) {
+        return;
+      }
+      const now = Date.now();
+
+      // Determine if we should merge with the previous history entry
+      // We merge if:
+      // 1. We have a previous entry
+      // 2. It's recent (continuous typing)
+      // 3. The change is small (single character)
+      // 4. We are at the tip of the stack
+      let shouldMerge = false;
+      if (
+        prevEntry &&
+        currentHistory.currentIndex > 0 &&
+        currentHistory.currentIndex === currentHistory.stack.length - 1
+      ) {
+        const timeSince = now - currentHistory.lastEditTime;
+        const change = getTextChange(prevEntry.content, nextContent, nextSelection.start);
+        const charDiff = Math.max(change.deletedLength, change.insertedLength);
+        // Merge if rapid typing (< 1s) and small change (<= 1 char)
+        if (
+          timeSince < 1000 &&
+          charDiff === 1 &&
+          prevEntry.content !== nextContent &&
+          prevEntry.kind === 'typing' &&
+          kind === 'typing' &&
+          prevEntry.selection.start === prevEntry.selection.end
+        ) {
+          shouldMerge = true;
+        }
+      }
+
+      const newEntry = {
+        content: nextContent,
+        ranges: nextRanges,
+        selection: nextSelection,
+        kind,
+      };
+
+      if (shouldMerge) {
+        currentHistory.stack[currentHistory.currentIndex] = newEntry;
+      } else {
+        // If we are not at the end of stack (undid then typed), discard future
+        if (currentHistory.currentIndex < currentHistory.stack.length - 1) {
+          currentHistory.stack = currentHistory.stack.slice(0, currentHistory.currentIndex + 1);
+        }
+        currentHistory.stack.push(newEntry);
+        currentHistory.currentIndex++;
+      }
+
+      currentHistory.lastEditTime = now;
+    },
+    [],
+  );
+
   // Initialize history and handle updates
   useEffect(() => {
     // If this update was triggered by our own Undo/Redo, handle cursor restoration and skip saving
@@ -344,71 +463,21 @@ export const Editor: React.FC<EditorProps> = ({
         textareaRef.current.setSelectionRange(state.selection.start, state.selection.end);
         selectionRef.current = state.selection;
         setCursorOffset(state.selection.start);
-        onCursorOffsetChange?.(state.selection.start);
+        if (typewriterMode) {
+          centerCaretAt(state.selection.start);
+        }
       }
       isUndoingRef.current = false;
       return;
     }
 
-    const currentHistory = historyRef.current;
-    if (
-      currentHistory.stack[currentHistory.currentIndex]?.content === content &&
-      currentHistory.stack[currentHistory.currentIndex]?.ranges === pastedRanges
-    )
-      return;
-    const now = Date.now();
+    // Never record intermediate IME composition states into undo history.
+    if (isComposingRef.current) return;
 
-    // Determine if we should merge with the previous history entry
-    // We merge if:
-    // 1. We have a previous entry
-    // 2. It's recent (continuous typing)
-    // 3. The change is small (single character)
-    // 4. We are at the tip of the stack
-    const prevEntry = currentHistory.stack[currentHistory.currentIndex];
-
-    let shouldMerge = false;
-    if (
-      prevEntry &&
-      currentHistory.currentIndex > 0 &&
-      currentHistory.currentIndex === currentHistory.stack.length - 1
-    ) {
-      const timeSince = now - currentHistory.lastEditTime;
-      const change = getTextChange(prevEntry.content, content, selectionRef.current.start);
-      const charDiff = Math.max(change.deletedLength, change.insertedLength);
-      // Merge if rapid typing (< 1s) and small change (<= 1 char)
-      if (
-        timeSince < 1000 &&
-        charDiff === 1 &&
-        prevEntry.content !== content &&
-        prevEntry.kind === 'typing' &&
-        editKindRef.current === 'typing' &&
-        prevEntry.selection.start === prevEntry.selection.end
-      ) {
-        shouldMerge = true;
-      }
-    }
-
-    const newEntry = {
-      content,
-      ranges: pastedRanges,
-      selection: selectionRef.current,
-      kind: editKindRef.current,
-    };
+    const kind = editKindRef.current;
     editKindRef.current = 'change';
-
-    if (shouldMerge) {
-      currentHistory.stack[currentHistory.currentIndex] = newEntry;
-    } else {
-      // If we are not at the end of stack (undid then typed), discard future
-      if (currentHistory.currentIndex < currentHistory.stack.length - 1) {
-        currentHistory.stack = currentHistory.stack.slice(0, currentHistory.currentIndex + 1);
-      }
-      currentHistory.stack.push(newEntry);
-      currentHistory.currentIndex++;
-    }
-
-    currentHistory.lastEditTime = now;
-  }, [content, pastedRanges, onCursorOffsetChange]);
+    commitHistory(content, pastedRanges, selectionRef.current, kind);
+  }, [content, pastedRanges, commitHistory, typewriterMode, centerCaretAt]);
 
   const performUndo = useCallback(() => {
     const history = historyRef.current;
@@ -459,10 +528,85 @@ export const Editor: React.FC<EditorProps> = ({
     return () => textarea.removeEventListener('beforeinput', handleBeforeInput);
   }, [performUndo, performRedo]);
 
+  const handleCompositionStart = useCallback(() => {
+    isComposingRef.current = true;
+    compositionSnapshotRef.current = {
+      content: prevContentRef.current,
+      ranges: pastedRanges,
+    };
+    onTyping();
+    hideToolbar();
+  }, [pastedRanges, onTyping, hideToolbar]);
+
+  const handleCompositionEnd = useCallback(
+    (e: React.CompositionEvent<HTMLTextAreaElement>) => {
+      isComposingRef.current = false;
+      const snapshot = compositionSnapshotRef.current;
+      compositionSnapshotRef.current = null;
+
+      const finalContent = e.currentTarget.value;
+      const selectionStart = e.currentTarget.selectionStart;
+      const selectionEnd = e.currentTarget.selectionEnd;
+      const finalSelection = { start: selectionStart, end: selectionEnd };
+
+      if (!snapshot) return;
+
+      prevContentRef.current = finalContent;
+      selectionRef.current = finalSelection;
+      setCursorOffset(selectionStart);
+
+      if (finalContent !== snapshot.content) {
+        let nextRanges = snapshot.ranges;
+        if (onPastedRangesChange && snapshot.ranges.length > 0) {
+          const change = getTextChange(snapshot.content, finalContent, selectionStart);
+          nextRanges = updatePastedRanges(
+            snapshot.ranges,
+            change.start,
+            change.deletedLength,
+            change.insertedLength,
+          );
+          onPastedRangesChange(nextRanges);
+        }
+
+        if (finalContent !== content) {
+          onChange(finalContent);
+        }
+
+        editKindRef.current = 'change';
+        commitHistory(finalContent, nextRanges, finalSelection, 'change');
+      }
+
+      if (typewriterMode) {
+        pendingTypewriterCenterRef.current = true;
+        pendingTypewriterCaretIndexRef.current = selectionStart;
+        centerCaretAt(selectionStart);
+      }
+    },
+    [content, onChange, onPastedRangesChange, commitHistory, typewriterMode, centerCaretAt],
+  );
+
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       const newContent = e.target.value;
       const newCursor = e.target.selectionStart;
+      const isNativeComposing = (e.nativeEvent as InputEvent | undefined)?.isComposing === true;
+
+      // During IME composition, keep the controlled textarea in sync so composition works,
+      // but defer pastedRanges updates and undo history recording until compositionend.
+      if (isComposingRef.current || isNativeComposing) {
+        prevContentRef.current = newContent;
+        selectionRef.current = { start: newCursor, end: newCursor };
+        onChange(newContent);
+        onTyping();
+        setCursorOffset(newCursor);
+        hideToolbar();
+        return;
+      }
+
+      // Skip duplicate change events already committed in compositionend.
+      if (newContent === prevContentRef.current && !pendingPasteRef.current) {
+        return;
+      }
 
       const paste = pendingPasteRef.current;
       const change = paste
@@ -473,7 +617,6 @@ export const Editor: React.FC<EditorProps> = ({
               newContent.length - prevContentRef.current.length + paste.end - paste.start,
           }
         : getTextChange(prevContentRef.current, newContent, newCursor);
-      const { start: effectiveChangePos, insertedLength: effectiveInsertLength } = change;
       editKindRef.current =
         !paste &&
         Math.max(change.deletedLength, change.insertedLength) === 1 &&
@@ -502,21 +645,14 @@ export const Editor: React.FC<EditorProps> = ({
       onChange(newContent);
       onTyping();
       setCursorOffset(newCursor);
-      onCursorOffsetChange?.(newCursor);
       hideToolbar();
 
-      if (effectiveInsertLength > 0) {
-        const insertedText = newContent.slice(
-          effectiveChangePos,
-          effectiveChangePos + effectiveInsertLength,
-        );
-        if (insertedText.includes('\n')) {
-          pendingTypewriterCenterRef.current = true;
-          pendingTypewriterCaretIndexRef.current = newCursor;
-        }
+      if (typewriterMode) {
+        pendingTypewriterCenterRef.current = true;
+        pendingTypewriterCaretIndexRef.current = newCursor;
       }
     },
-    [onChange, onTyping, pastedRanges, onPastedRangesChange, onCursorOffsetChange, hideToolbar],
+    [onChange, onTyping, pastedRanges, onPastedRangesChange, hideToolbar, typewriterMode],
   );
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -536,12 +672,14 @@ export const Editor: React.FC<EditorProps> = ({
   const updateSelection = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
     const { selectionStart, selectionEnd } = e.currentTarget;
     setCursorOffset(selectionStart);
-    onCursorOffsetChange?.(selectionStart);
     selectionRef.current = { start: selectionStart, end: selectionEnd };
 
-    // Hide toolbar if selection is collapsed
+    // Hide toolbar if selection is collapsed, and keep caret centered in typewriter mode
     if (selectionStart === selectionEnd) {
       hideToolbar();
+      if (typewriterMode && !isComposingRef.current) {
+        centerCaretAt(selectionStart);
+      }
     }
   };
 
@@ -612,13 +750,13 @@ export const Editor: React.FC<EditorProps> = ({
   const handleSelect = updateSelection;
   const handleKeyUp = updateSelection;
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    onTyping();
     hideToolbar();
 
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || isComposingRef.current) return;
 
     if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
+      onTyping();
 
       editKindRef.current = 'change';
       const textarea = e.currentTarget;
@@ -644,7 +782,11 @@ export const Editor: React.FC<EditorProps> = ({
       selectionRef.current = { start: nextCursor, end: nextCursor };
       onChange(nextContent);
       setCursorOffset(nextCursor);
-      onCursorOffsetChange?.(nextCursor);
+
+      if (typewriterMode) {
+        pendingTypewriterCenterRef.current = true;
+        pendingTypewriterCaretIndexRef.current = nextCursor;
+      }
 
       requestAnimationFrame(() => {
         textareaRef.current?.setSelectionRange(nextCursor, nextCursor);
@@ -729,7 +871,11 @@ export const Editor: React.FC<EditorProps> = ({
       return (
         <span
           key={i}
-          className={isFocused ? 'opacity-100' : 'opacity-25 transition-opacity duration-300'}
+          className={
+            isFocused
+              ? 'opacity-100 transition-opacity duration-300'
+              : 'opacity-20 transition-opacity duration-300'
+          }
         >
           {renderStyledParagraph(para, paraStart)}
           {i < paragraphs.length - 1 ? '\n' : '\u200b'}
@@ -738,49 +884,60 @@ export const Editor: React.FC<EditorProps> = ({
     });
   }, [content, focusMode, currentParagraphRange, renderStyledParagraph]);
 
+  const ruleDotColor = (ruleId: string): string => {
+    switch (ruleId) {
+      case 'adverb':
+        return 'bg-[#0071e3] dark:bg-[#0a84ff]';
+      case 'passive':
+        return 'bg-[#34c759] dark:bg-[#30d158]';
+      case 'weak-verb':
+        return 'bg-[#af52de] dark:bg-[#bf5af2]';
+      case 'nominalization':
+        return 'bg-[#ff2d55] dark:bg-[#ff375f]';
+      case 'complex':
+        return 'bg-[#ff3b30] dark:bg-[#ff453a]';
+      case 'cliche':
+        return 'bg-[#ff9500] dark:bg-[#ff9f0a]';
+      default:
+        return 'bg-[#ffcc00] dark:bg-[#ffd60a]';
+    }
+  };
+
   return (
-    <div className="relative w-full h-full overflow-hidden bg-gray-50 dark:bg-[#191919] transition-colors">
-      {/* Suggestion Card */}
+    <div className="relative w-full h-full overflow-hidden bg-[var(--w0-canvas)] transition-colors">
+      {/* Suggestion Card — Floating Translucent Glass (§12) */}
       {activeMatch && (
-        <div className="absolute top-20 right-8 z-50 w-72 p-4 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 animate-fade-in-up pointer-events-none">
-          <div className="flex items-center gap-2 mb-2">
-            <div
-              className={`w-2 h-2 rounded-full ${
-                activeMatch.rule.id === 'adverb'
-                  ? 'bg-blue-500'
-                  : activeMatch.rule.id === 'passive'
-                    ? 'bg-green-500'
-                    : activeMatch.rule.id === 'complex'
-                      ? 'bg-red-500'
-                      : 'bg-yellow-500'
-              }`}
-            />
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+        <div className="apple-popover-glass apple-float-card absolute top-20 right-6 sm:right-8 z-40 w-72 p-4 rounded-[16px] pointer-events-none">
+          <div className="flex items-center gap-2 mb-1.5">
+            <span className={`w-2 h-2 rounded-full ${ruleDotColor(activeMatch.rule.id)}`} />
+            <span className="text-[11px] font-semibold uppercase apple-micro-label text-[#86868b] dark:text-[#8e8e93]">
               {activeMatch.rule.label}
             </span>
           </div>
-          <p className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-1">
+          <p className="apple-heading text-[16px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] mb-1">
             "{activeMatch.text}"
           </p>
-          <p className="text-sm text-gray-600 dark:text-gray-400">{activeMatch.rule.description}</p>
+          <p className="text-[13px] leading-relaxed text-[#6e6e73] dark:text-[#a1a1a6]">
+            {activeMatch.rule.description}
+          </p>
         </div>
       )}
 
-      {/* Inline Clear Toolbar */}
+      {/* Inline Clear Toolbar — Anchored Frosted Pill */}
       {toolbarState.visible && (
         <div
-          className="fixed z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 p-1 animate-in fade-in zoom-in-95 duration-200"
+          className="apple-popover-glass apple-materialize-popover fixed z-50 rounded-full p-1 origin-bottom"
           style={{
-            left: Math.min(window.innerWidth - 150, Math.max(10, toolbarState.x - 60)) + 'px',
-            top: Math.max(10, toolbarState.y - 50) + 'px',
+            left: Math.min(window.innerWidth - 190, Math.max(12, toolbarState.x - 85)) + 'px',
+            top: Math.max(12, toolbarState.y - 52) + 'px',
           }}
           onMouseDown={(e) => e.preventDefault()} // Prevent stealing focus
         >
           <button
             onClick={clearPastedStyle}
-            className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-md transition-colors"
+            className="apple-press flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] rounded-full"
           >
-            <Eraser size={14} />
+            <Eraser size={13.5} strokeWidth={1.9} />
             <span>Clear Paste Highlight</span>
           </button>
         </div>
@@ -788,7 +945,7 @@ export const Editor: React.FC<EditorProps> = ({
 
       <div
         ref={backdropRef}
-        className={`editor-layer pointer-events-none text-gray-800 dark:text-gray-200 ${isSplitMode ? 'split-mode' : ''} ${typewriterMode ? 'typewriter-mode' : ''}`}
+        className={`editor-layer apple-scroll pointer-events-none text-[#1d1d1f] dark:text-[#f5f5f7] ${typewriterMode ? 'typewriter-mode' : ''}`}
         aria-hidden="true"
       >
         {backdrop}
@@ -797,14 +954,18 @@ export const Editor: React.FC<EditorProps> = ({
         ref={textareaRef}
         value={content}
         onChange={handleChange}
+        onCompositionStart={handleCompositionStart}
+        onCompositionEnd={handleCompositionEnd}
         onPaste={handlePaste}
         onScroll={handleScroll}
+        onWheel={handleManualScrollInterrupt}
+        onTouchStart={handleManualScrollInterrupt}
         onSelect={handleSelect}
         onKeyUp={handleKeyUp}
         onKeyDown={handleKeyDown}
         onClick={handleClick}
         onMouseUp={handleMouseUp}
-        className={`editor-layer absolute inset-0 bg-transparent text-transparent caret-blue-600 dark:caret-blue-400 resize-none outline-none z-10 selection:bg-blue-200/50 dark:selection:bg-blue-800/50 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 ${isSplitMode ? 'split-mode' : ''} ${typewriterMode ? 'typewriter-mode' : ''}`}
+        className={`editor-layer apple-scroll absolute inset-0 bg-transparent text-transparent caret-[#0071e3] dark:caret-[#0a84ff] resize-none outline-none z-10 selection:bg-[#0071e3]/18 dark:selection:bg-[#0a84ff]/30 placeholder:text-[#86868b] dark:placeholder:text-[#8e8e93] ${typewriterMode ? 'typewriter-mode' : ''}`}
         spellCheck={false}
         placeholder="Start writing..."
         aria-label="Editor"

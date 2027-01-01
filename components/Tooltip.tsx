@@ -11,7 +11,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   content,
   children,
   position = 'top',
-  delayMs = 150,
+  delayMs = 180,
 }) => {
   const [isVisible, setIsVisible] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
@@ -25,23 +25,20 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
     timeoutRef.current = window.setTimeout(() => {
       setShouldRender(true);
-      // Small delay to ensure the element is in the DOM before setting opacity
-      // for the transition to trigger correctly if using CSS transitions
-      setTimeout(() => setIsVisible(true), 10);
+      requestAnimationFrame(() => setIsVisible(true));
     }, delayMs);
   };
 
   const hideTooltip = () => {
     if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
+      window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
     setIsVisible(false);
-    // Wait for transition to finish before unmounting
     hideTimeoutRef.current = window.setTimeout(() => {
       setShouldRender(false);
       hideTimeoutRef.current = null;
-    }, 200);
+    }, 160);
   };
 
   useEffect(() => {
@@ -51,37 +48,42 @@ export const Tooltip: React.FC<TooltipProps> = ({
     };
   }, []);
 
+  // Anchor transform-origin and subtle directional offset to the trigger (§7 Spatial consistency)
   const getPositionClasses = () => {
     switch (position) {
       case 'bottom':
-        return 'top-full left-1/2 -translate-x-1/2 mt-2';
+        return {
+          base: 'top-full left-1/2 -translate-x-1/2 mt-2 origin-top',
+          hidden: 'opacity-0 scale-95 -translate-y-1',
+          visible: 'opacity-100 scale-100 translate-y-0',
+        };
       case 'left':
-        return 'right-full top-1/2 -translate-y-1/2 mr-2';
+        return {
+          base: 'right-full top-1/2 -translate-y-1/2 mr-2 origin-right',
+          hidden: 'opacity-0 scale-95 translate-x-1',
+          visible: 'opacity-100 scale-100 translate-x-0',
+        };
       case 'right':
-        return 'left-full top-1/2 -translate-y-1/2 ml-2';
+        return {
+          base: 'left-full top-1/2 -translate-y-1/2 ml-2 origin-left',
+          hidden: 'opacity-0 scale-95 -translate-x-1',
+          visible: 'opacity-100 scale-100 translate-x-0',
+        };
       case 'top':
       default:
-        return 'bottom-full left-1/2 -translate-x-1/2 mb-2';
+        return {
+          base: 'bottom-full left-1/2 -translate-x-1/2 mb-2 origin-bottom',
+          hidden: 'opacity-0 scale-95 translate-y-1',
+          visible: 'opacity-100 scale-100 translate-y-0',
+        };
     }
   };
 
-  const getArrowClasses = () => {
-    switch (position) {
-      case 'bottom':
-        return 'bottom-full left-1/2 -translate-x-1/2 border-b-gray-900 dark:border-b-gray-200 border-l-transparent border-r-transparent border-t-transparent';
-      case 'left':
-        return 'left-full top-1/2 -translate-y-1/2 border-l-gray-900 dark:border-l-gray-200 border-t-transparent border-b-transparent border-r-transparent';
-      case 'right':
-        return 'right-full top-1/2 -translate-y-1/2 border-r-gray-900 dark:border-r-gray-200 border-t-transparent border-b-transparent border-l-transparent';
-      case 'top':
-      default:
-        return 'top-full left-1/2 -translate-x-1/2 border-t-gray-900 dark:border-t-gray-200 border-l-transparent border-r-transparent border-b-transparent';
-    }
-  };
+  const pos = getPositionClasses();
 
   return (
     <div
-      className="relative inline-block"
+      className="relative inline-flex"
       onMouseEnter={showTooltip}
       onMouseLeave={hideTooltip}
       onFocus={showTooltip}
@@ -91,13 +93,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
       {shouldRender && (
         <div
           role="tooltip"
-          className={`absolute z-50 px-3 py-2 text-xs font-medium text-white dark:text-gray-900 bg-gray-900 dark:bg-gray-200 rounded-lg shadow-[0_10px_25px_-5px_rgba(0,0,0,0.3)] whitespace-nowrap pointer-events-none transition-all duration-100 transform ${getPositionClasses()} ${
-            isVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-95 translate-y-1'
+          className={`absolute z-50 px-2.5 py-1.5 text-[11.5px] font-medium apple-micro-label text-[#f5f5f7] dark:text-[#f5f5f7] bg-[#1d1d1f]/90 dark:bg-[#2c2c2e]/95 backdrop-blur-md rounded-[8px] shadow-[0_8px_20px_-4px_rgba(0,0,0,0.28),0_0_0_0.5px_rgba(255,255,255,0.12)] whitespace-nowrap pointer-events-none transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-opacity motion-reduce:transform-none ${pos.base} ${
+            isVisible ? pos.visible : pos.hidden
           }`}
         >
           {content}
-          {/* Arrow */}
-          <div className={`absolute border-[5px] ${getArrowClasses()}`} />
         </div>
       )}
     </div>

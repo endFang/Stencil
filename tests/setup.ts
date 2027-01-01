@@ -4,6 +4,10 @@ import { afterEach, vi } from 'vitest';
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  window.localStorage.clear();
-  document.documentElement.classList.remove('dark');
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.clear();
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.remove('dark');
+  }
 });

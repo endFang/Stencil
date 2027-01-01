@@ -1,9 +1,10 @@
 import React from 'react';
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Preview } from '../components/Preview';
+import { MarkdownManager } from '@tiptap/markdown';
+import { createMarkdownExtensions, WysiwygEditor } from '../components/WysiwygEditor';
 import { buildPrintHTML, exportToPDF, renderMarkdownHTML } from '../utils/exportUtils';
-import { normalizeMarkdownForNestedLists } from '../utils/markdownUtils';
+import { normalizeMarkdownForNestedLists, splitFrontmatter } from '../utils/markdownUtils';
 
 describe('Markdown consistency and safety', () => {
   it('escapes raw HTML and filters unsafe links in exports', () => {
@@ -45,14 +46,134 @@ describe('Markdown consistency and safety', () => {
     );
   });
 
-  it('dims other nested list items without multiplying ancestor opacity', () => {
-    const { container } = render(
-      <Preview content={'- Parent\n  - First\n  - Second'} focusMode={true} focusLine={2} />,
+  it('round-trips Markdown formatting and Chinese text through Tiptap MarkdownManager', () => {
+    const manager = new MarkdownManager({ extensions: createMarkdownExtensions() });
+    const source = '# 中文标题\n\n这是**加粗**和*斜体*。\n\n- [x] 已完成\n- [ ] 待办事项';
+    const parsed = manager.parse(source);
+    const serialized = manager.serialize(parsed);
+    expect(serialized).toContain('# 中文标题');
+    expect(serialized).toContain('**加粗**');
+    expect(serialized).toContain('已完成');
+    expect(serialized).toContain('待办事项');
+  });
+
+  it('preserves Markdown images across Tiptap MarkdownManager round-trips', () => {
+    const manager = new MarkdownManager({ extensions: createMarkdownExtensions() });
+    const source =
+      'Intro\n\n![cover](https://example.com/cover.png)\n\nSee ![badge](https://example.com/b.svg) and ![](assets/local.png)';
+    const serialized = manager.serialize(manager.parse(source));
+    expect(serialized).toContain('![cover](https://example.com/cover.png)');
+    expect(serialized).toContain('![badge](https://example.com/b.svg)');
+    expect(serialized).toContain('![](assets/local.png)');
+  });
+});
+
+describe('YAML frontmatter support', () => {
+  const samplePost = [
+    '---',
+    'number: "164"',
+    'title: "2026 圣诞节"',
+    'category: MEMO',
+    'format: essay',
+    'date: "2026-12-24"',
+    'excerpt:',
+    'sites: [main]',
+    '---',
+    '# Intro',
+    '',
+    '1. First item',
+    '- Nested bullet',
+  ].join('\n');
+
+  it('splits leading YAML frontmatter without misclassifying rules or headings', () => {
+    const parsed = splitFrontmatter(samplePost);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.frontmatter).toContain('title: "2026 圣诞节"');
+    expect(parsed?.frontmatter).toContain('sites: [main]');
+    expect(parsed?.body).toBe('# Intro\n\n1. First item\n- Nested bullet');
+
+    const frontmatterOnly = '---\ntitle: Only Meta\nexcerpt:\n---';
+    expect(splitFrontmatter(frontmatterOnly)).toEqual({
+      frontmatter: 'title: Only Meta\nexcerpt:',
+      body: '',
+      raw: frontmatterOnly,
+    });
+
+    // Must not swallow content between two horizontal rules or a Setext heading
+    expect(splitFrontmatter('---\n\n# Chapter 1\n\n---')).toBeNull();
+    expect(splitFrontmatter('---\nPlain Setext Title\n---')).toBeNull();
+    expect(splitFrontmatter('---\nhttps://example.com\n---')).toBeNull();
+    expect(splitFrontmatter('Intro paragraph\n\n---\ntitle: Mid\n---')).toBeNull();
+  });
+
+  it('keeps frontmatter verbatim during nested-list normalization', () => {
+    const doc = '---\ntitle: Test\ntags:\n1. kept\n- literal\n---\n1. Parent\n- Child';
+    expect(normalizeMarkdownForNestedLists(doc)).toBe(
+      '---\ntitle: Test\ntags:\n1. kept\n- literal\n---\n1. Parent\n    - Child',
     );
-    const items = container.querySelectorAll('li');
-    expect(items[0].className).toContain('opacity-100');
-    expect(items[1].className).toContain('opacity-100');
-    expect(items[2].className).toContain('opacity-25');
+  });
+
+  it('parses and round-trips frontmatter losslessly in Tiptap MarkdownManager', () => {
+    const manager = new MarkdownManager({ extensions: createMarkdownExtensions() });
+    const parsed = manager.parse(samplePost);
+
+    expect(parsed.content?.[0]?.type).toBe('frontmatter');
+    expect(parsed.content?.some((n) => n.type === 'horizontalRule')).toBe(false);
+    expect(parsed.content?.filter((n) => n.type === 'heading')).toHaveLength(1);
+
+    const serialized = manager.serialize(parsed);
+    expect(serialized).toContain('---\nnumber: "164"');
+    expect(serialized).toContain('title: "2026 圣诞节"');
+    expect(serialized).toContain('sites: [main]');
+    expect(serialized).not.toContain('\\[main\\]');
+    expect(serialized).toContain('\n---\n\n# Intro');
+  });
+
+  it('handles frontmatter-only documents and ignores frontmatter-like text inside blockquotes', () => {
+    const manager = new MarkdownManager({ extensions: createMarkdownExtensions() });
+
+    const onlyParsed = manager.parse('---\ntitle: "2026 圣诞节"\nsites: [main]\n---');
+    expect(onlyParsed.content?.[0]?.type).toBe('frontmatter');
+    expect(manager.serialize(onlyParsed)).toBe('---\ntitle: "2026 圣诞节"\nsites: [main]\n---');
+
+    const quoted = manager.parse('> ---\n> title: quoted\n> ---');
+    expect(quoted.content?.[0]?.type).toBe('blockquote');
+    expect(quoted.content?.[0]?.content?.some((n) => n.type === 'frontmatter')).toBe(false);
+  });
+
+  it('renders frontmatter as a compact pre.w0-frontmatter element in WysiwygEditor instead of h2', () => {
+    const { container } = render(
+      <WysiwygEditor
+        content={samplePost}
+        onChange={() => {}}
+        onTyping={() => {}}
+        focusMode={false}
+        typewriterMode={false}
+      />,
+    );
+
+    const fm = container.querySelector('pre[data-type="frontmatter"].w0-frontmatter');
+    expect(fm).not.toBeNull();
+    expect(fm?.textContent).toContain('number: "164"');
+    expect(fm?.textContent).toContain('sites: [main]');
+    expect(container.querySelector('h2')).toBeNull();
+    expect(container.querySelector('h1')?.textContent).toBe('Intro');
+  });
+
+  it('renders escaped compact frontmatter in HTML/PDF exports without h2 headings', () => {
+    const html = renderMarkdownHTML(
+      '---\ntitle: "<script>alert(1)</script>"\ndate: "2026-12-24"\n---\n# Body',
+    );
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const fm = doc.querySelector('pre.frontmatter');
+    expect(fm).not.toBeNull();
+    expect(fm?.textContent).toContain('title: "<script>alert(1)</script>"');
+    expect(doc.querySelector('script')).toBeNull();
+    expect(doc.querySelector('h2')).toBeNull();
+    expect(doc.querySelector('h1')?.textContent).toBe('Body');
+
+    const printHtml = buildPrintHTML('Post', html);
+    expect(printHtml).toContain('pre.frontmatter');
   });
 });
 
